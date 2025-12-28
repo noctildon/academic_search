@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+.env
+.venv
+.vscode
+.cursor/
+
+# Frontend
+**/node_modules/
+
+# database
+data/

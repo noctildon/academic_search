@@ -1,0 +1,27 @@
+[project]
+name = "academic-search"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "agno>=2.3.21",
+    "aiohttp>=3.13.2",
+    "aiosqlite>=0.22.1",
+    "anthropic>=0.75.0",
+    "azure-ai-inference>=1.0.0b9",
+    "ddgs>=9.10.0",
+    "fastapi[standard]>=0.127.1",
+    "lancedb>=0.26.0",
+    "mcp>=1.25.0",
+    "openai>=2.14.0",
+    "pandas>=2.3.3",
+    "psycopg>=3.3.2",
+    "pylance>=1.0.0",
+    "pypdf>=6.5.0",
+    "python-dotenv>=1.2.1",
+    "rich>=14.2.0",
+    "sqlalchemy>=2.0.45",
+    "tantivy>=0.25.1",
+    "typer>=0.21.0",
+]
