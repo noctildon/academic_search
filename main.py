@@ -1,4 +1,5 @@
 import os
+import asyncio
 from dotenv import load_dotenv
 from textwrap import dedent
 from agno.agent import Agent
@@ -29,7 +30,14 @@ chat_llm = AzureAIFoundry(
 
 # local memory DB
 memories_db = AsyncSqliteDb(db_file="data/memories.db")
-memories_db.clear_memories()
+# Clear memories on startup
+try:
+    loop = asyncio.get_running_loop()
+    # If event loop is already running, schedule the coroutine
+    loop.create_task(memories_db.clear_memories())
+except RuntimeError:
+    # No event loop running, create one
+    asyncio.run(memories_db.clear_memories())
 
 # embedder for vector DB
 embedder = OpenAIEmbedder(
