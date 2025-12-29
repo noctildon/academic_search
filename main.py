@@ -40,13 +40,6 @@ synthesis_model = OpenRouter(
     api_key=os.getenv("OPENROUTER_API_KEY"),
 )
 
-# gemini balance
-# chat_llm = OpenAIChat(
-#     id="gemini-3-flash-preview",
-#     api_key=os.getenv("GEMINI_BALANCE_TOKEN"), # ALLOWED_TOKENS env var in gemini balance
-#     base_url="http://localhost:8000/v1",  # gemini balance must be up
-# )
-
 
 # local memory DB
 memories_db = AsyncSqliteDb(db_file="data/memories.db")
@@ -60,11 +53,13 @@ except RuntimeError:
     asyncio.run(memories_db.clear_memories())
 
 # embedder for vector DB
-# Note: Embedder still uses OpenAI API, can be updated to use OpenRouter if needed
 embedder = OpenAIEmbedder(
     id="text-embedding-3-small",
-    api_key=os.getenv("OPENROUTER_API_KEY"),
+    # api_key=os.getenv("OPENROUTER_API_KEY"),
+    api_key=os.getenv("GITHUB_TOKEN"),
+    base_url="https://models.github.ai/inference",
 )
+
 
 # knowledge db
 knowledge = Knowledge(
@@ -75,11 +70,6 @@ knowledge = Knowledge(
         embedder=embedder,
     ),
 )
-
-# TODO: find good contents to add
-# knowledge.add_content(
-#     url="https://example.com"
-# )
 
 
 # Initialize academic search tools
