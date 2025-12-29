@@ -15,6 +15,7 @@ dependencies = [
     "fastapi[standard]>=0.127.1",
     "lancedb>=0.26.0",
     "mcp>=1.25.0",
+    "nest-asyncio>=1.6.0",
     "openai>=2.14.0",
     "pandas>=2.3.3",
     "psycopg>=3.3.2",

@@ -4,11 +4,7 @@ import json
 from typing import Optional, List, Dict, Any
 from agno.tools import Toolkit
 from agno.utils.log import log_debug, log_error
-
-try:
-    import arxiv
-except ImportError:
-    arxiv = None
+import arxiv
 
 
 class ArxivSearchTool(Toolkit):
@@ -28,11 +24,6 @@ class ArxivSearchTool(Toolkit):
             sort_by: Sort order - "relevance" or "submittedDate" (default "relevance")
             sort_order: "ascending" or "descending" (default "descending")
         """
-        if arxiv is None:
-            raise ImportError(
-                "arxiv package is required. Install it with: pip install arxiv"
-            )
-
         self.max_results = max_results or 10
         self.sort_by = sort_by
         self.sort_order = sort_order

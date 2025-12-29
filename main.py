@@ -4,13 +4,12 @@ from dotenv import load_dotenv
 from textwrap import dedent
 from agno.agent import Agent
 from agno.models.azure import AzureAIFoundry
+from agno.models.openai import OpenAIChat
 from agno.knowledge.knowledge import Knowledge
 from agno.knowledge.embedder.openai import OpenAIEmbedder
 from agno.db.sqlite import AsyncSqliteDb
 from agno.vectordb.lancedb import LanceDb, SearchType
 from agno.os import AgentOS
-
-# Import academic research tools
 from tools import (
     ArxivSearchTool,
     SemanticScholarSearchTool,
@@ -18,15 +17,23 @@ from tools import (
     CitationGraphTool,
 )
 
-
 load_dotenv()
 
-# chat LLM
+
+# github models
 chat_llm = AzureAIFoundry(
     id="mistral-ai/mistral-medium-2505",
     api_key=os.environ["GITHUB_TOKEN"],
     azure_endpoint="https://models.github.ai/inference",
 )
+
+# gemini balance
+# chat_llm = OpenAIChat(
+#     id="gemini-3-flash-preview",
+#     api_key=os.environ["GEMINI_BALANCE_TOKEN"], # ALLOWED_TOKENS env var in gemini balance
+#     base_url="http://localhost:8000/v1",  # gemini balance must be up
+# )
+
 
 # local memory DB
 memories_db = AsyncSqliteDb(db_file="data/memories.db")

@@ -6,6 +6,7 @@ dist/
 wheels/
 *.egg-info
 
+.gitdraft
 .env
 .venv
 .vscode
