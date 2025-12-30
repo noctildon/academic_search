@@ -1,18 +1,16 @@
 """Academic research tools for agno agent."""
 
-from .arxiv_search import ArxivSearchTool
 from .semantic_scholar_search import SemanticScholarSearchTool
-from .google_scholar_search import GoogleScholarSearchTool
 from .citation_graph import CitationGraphTool
 from .article_retrieval import ArticleRetrievalTool
-from .citation_traversal import CitationTraversalTool
+from .citation_formatter import format_citations_list
+from .paper_ingester import PaperIngester
 
 __all__ = [
-    "ArxivSearchTool",
     "SemanticScholarSearchTool",
-    "GoogleScholarSearchTool",
     "CitationGraphTool",
     "ArticleRetrievalTool",
-    "CitationTraversalTool",
+    "format_citations_list",
+    "PaperIngester",
 ]
 

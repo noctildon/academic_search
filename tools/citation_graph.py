@@ -7,7 +7,7 @@ import requests
 from typing import Optional, List, Dict, Any, Set
 from agno.tools import Toolkit
 from agno.utils.log import log_debug, log_error
-
+from .citation_formatter import format_citations_list
 
 
 class CitationGraphTool(Toolkit):
@@ -163,6 +163,9 @@ class CitationGraphTool(Toolkit):
                 current_level = next_level
                 level += 1
 
+            # Generate formatted citations for agent to use
+            formatted_citations = format_citations_list(results, style="apa") if results else ""
+
             return json.dumps(
                 {
                     "paper_id": paper_id,
@@ -170,6 +173,7 @@ class CitationGraphTool(Toolkit):
                     "max_depth": max_depth,
                     "total_papers_found": len(results),
                     "papers": results,
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )
@@ -231,6 +235,9 @@ class CitationGraphTool(Toolkit):
                 current_level = next_level
                 level += 1
 
+            # Generate formatted citations for agent to use
+            formatted_citations = format_citations_list(results, style="apa") if results else ""
+
             return json.dumps(
                 {
                     "paper_id": paper_id,
@@ -238,6 +245,7 @@ class CitationGraphTool(Toolkit):
                     "max_depth": max_depth,
                     "total_papers_found": len(results),
                     "papers": results,
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )
@@ -283,12 +291,17 @@ class CitationGraphTool(Toolkit):
             for reference in references:
                 reference["relation"] = "cited_by_this_paper"
 
+            # Generate formatted citations for agent to use
+            all_papers = citations + references
+            formatted_citations = format_citations_list(all_papers, style="apa") if all_papers else ""
+
             return json.dumps(
                 {
                     "paper_id": paper_id,
                     "citations": citations,
                     "references": references,
                     "total_related": len(citations) + len(references),
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )

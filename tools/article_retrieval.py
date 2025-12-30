@@ -3,13 +3,16 @@
 import json
 import asyncio
 import aiohttp
-from typing import Optional, List, Dict, Any
-from datetime import datetime
+from typing import Optional, List, Dict, Any, Tuple
+from datetime import datetime, timedelta
 import xml.etree.ElementTree as ET
 
 from agno.tools import Toolkit
-from agno.utils.log import log_debug, log_error
+from agno.utils.log import log_debug, log_error, log_warning
 from ddgs import DDGS
+from .async_utils import run_async
+from .rate_limiter import rate_limiter
+from .citation_formatter import format_citations_list
 
 
 class ArticleRetrievalTool(Toolkit):
@@ -18,16 +21,19 @@ class ArticleRetrievalTool(Toolkit):
     def __init__(
         self,
         max_results_per_source: Optional[int] = 10,
+        cache_ttl_hours: int = 24,
         **kwargs,
     ):
         """Initialize article retrieval tool.
 
         Args:
             max_results_per_source: Maximum results per source (default 10)
+            cache_ttl_hours: Cache time-to-live in hours (default 24)
         """
         self.max_results_per_source = max_results_per_source or 10
         self.arxiv_base_url = "http://export.arxiv.org/api/query"
-        self.cache: Dict[str, Dict[str, Any]] = {}  # Simple cache by title
+        self.cache: Dict[str, Tuple[List[Dict[str, Any]], datetime]] = {}
+        self.cache_ttl = timedelta(hours=cache_ttl_hours)
 
         tools = [
             self.search_arxiv,
@@ -37,28 +43,76 @@ class ArticleRetrievalTool(Toolkit):
         ]
         super().__init__(name="article_retrieval", tools=tools, **kwargs)
 
+    def _get_cached(self, cache_key: str) -> Optional[List[Dict[str, Any]]]:
+        """Get cached results if not expired.
+
+        Args:
+            cache_key: Cache key to lookup
+
+        Returns:
+            Cached results if found and not expired, None otherwise
+        """
+        if cache_key in self.cache:
+            results, timestamp = self.cache[cache_key]
+            if datetime.now() - timestamp < self.cache_ttl:
+                log_debug(f"Cache hit for: {cache_key}")
+                return results
+            else:
+                # Cache expired, remove it
+                del self.cache[cache_key]
+        return None
+
+    def _set_cache(self, cache_key: str, results: List[Dict[str, Any]]):
+        """Cache results with timestamp.
+
+        Args:
+            cache_key: Cache key to store under
+            results: Results to cache
+        """
+        self.cache[cache_key] = (results, datetime.now())
+        log_debug(f"Cached results for: {cache_key}")
+
     async def _search_arxiv_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
-        """Search arXiv asynchronously."""
-        try:
-            params = {
-                "search_query": query,
-                "start": 0,
-                "max_results": max_results,
-                "sortBy": "relevance",
-                "sortOrder": "descending"
-            }
+        """Search arXiv asynchronously with rate limiting and retry logic."""
+        max_retries = 3
+        retry_count = 0
 
-            async with aiohttp.ClientSession() as session:
-                async with session.get(self.arxiv_base_url, params=params) as response:
-                    if response.status != 200:
-                        return []
+        while retry_count < max_retries:
+            try:
+                # Apply rate limiting
+                await rate_limiter.wait_if_needed("arxiv")
 
-                    text = await response.text()
-                    return self._parse_arxiv_response(text)
+                params = {
+                    "search_query": query,
+                    "start": 0,
+                    "max_results": max_results,
+                    "sortBy": "relevance",
+                    "sortOrder": "descending"
+                }
 
-        except Exception as e:
-            log_error(f"Error searching arXiv: {e}")
-            return []
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(self.arxiv_base_url, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                        if response.status != 200:
+                            log_warning(f"arXiv API returned status {response.status}")
+                            return []
+
+                        text = await response.text()
+                        return self._parse_arxiv_response(text)
+
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                retry_count += 1
+                if retry_count < max_retries:
+                    wait_time = 2 ** retry_count  # Exponential backoff
+                    log_warning(f"arXiv request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
+                    await asyncio.sleep(wait_time)
+                else:
+                    log_error(f"Error searching arXiv after {max_retries} attempts: {e}")
+                    return []
+            except Exception as e:
+                log_error(f"Error searching arXiv: {e}")
+                return []
+
+        return []
 
     def _parse_arxiv_response(self, xml_text: str) -> List[Dict[str, Any]]:
         """Parse arXiv API XML response."""
@@ -122,54 +176,69 @@ class ArticleRetrievalTool(Toolkit):
         return articles
 
     async def _search_google_scholar_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
-        """Search Google Scholar asynchronously."""
-        try:
-            articles = []
+        """Search Google Scholar asynchronously with rate limiting and retry logic."""
+        max_retries = 3
+        retry_count = 0
 
-            # Run DDGS in executor to avoid blocking
-            loop = asyncio.get_event_loop()
-            with DDGS() as ddgs:
-                results = await loop.run_in_executor(
-                    None,
-                    lambda: list(ddgs.scholar(keywords=query, max_results=max_results))
-                )
+        while retry_count < max_retries:
+            try:
+                # Apply rate limiting
+                await rate_limiter.wait_if_needed("google_scholar")
 
-                for result in results:
-                    # Extract year from publication info
-                    year = None
-                    if 'year' in result:
-                        try:
-                            year = int(result['year'])
-                        except Exception as e:
-                            log_error(f"Error extracting year from publication info: {e}")
+                articles = []
 
-                    # Extract authors
-                    authors = []
-                    if 'authors' in result:
-                        if isinstance(result['authors'], list):
-                            authors = result['authors']
-                        elif isinstance(result['authors'], str):
-                            authors = [a.strip() for a in result['authors'].split(',')]
+                # Run DDGS in executor to avoid blocking
+                loop = asyncio.get_event_loop()
+                with DDGS() as ddgs:
+                    results = await loop.run_in_executor(
+                        None,
+                        lambda: list(ddgs.scholar(keywords=query, max_results=max_results))
+                    )
 
-                    article = {
-                        "title": result.get('title', 'Untitled'),
-                        "authors": authors,
-                        "abstract": result.get('abstract', ''),
-                        "year": year,
-                        "source": "scholar",
-                        "citations": result.get('cited_by', {}).get('value') if 'cited_by' in result else None,
-                        "url": result.get('url'),
-                        "pdf_url": result.get('pdf', {}).get('url') if 'pdf' in result else None,
-                        "retrieved_at": datetime.now().isoformat(),
-                    }
+                    for result in results:
+                        # Extract year from publication info
+                        year = None
+                        if 'year' in result:
+                            try:
+                                year = int(result['year'])
+                            except Exception as e:
+                                log_error(f"Error extracting year from publication info: {e}")
 
-                    articles.append(article)
+                        # Extract authors
+                        authors = []
+                        if 'authors' in result:
+                            if isinstance(result['authors'], list):
+                                authors = result['authors']
+                            elif isinstance(result['authors'], str):
+                                authors = [a.strip() for a in result['authors'].split(',')]
 
-            return articles
+                        article = {
+                            "title": result.get('title', 'Untitled'),
+                            "authors": authors,
+                            "abstract": result.get('abstract', ''),
+                            "year": year,
+                            "source": "scholar",
+                            "citations": result.get('cited_by', {}).get('value') if 'cited_by' in result else None,
+                            "url": result.get('url'),
+                            "pdf_url": result.get('pdf', {}).get('url') if 'pdf' in result else None,
+                            "retrieved_at": datetime.now().isoformat(),
+                        }
 
-        except Exception as e:
-            log_error(f"Error searching Google Scholar: {e}")
-            return []
+                        articles.append(article)
+
+                return articles
+
+            except Exception as e:
+                retry_count += 1
+                if retry_count < max_retries:
+                    wait_time = 2 ** retry_count  # Exponential backoff
+                    log_warning(f"Google Scholar request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
+                    await asyncio.sleep(wait_time)
+                else:
+                    log_error(f"Error searching Google Scholar after {max_retries} attempts: {e}")
+                    return []
+
+        return []
 
     def search_arxiv(
         self,
@@ -189,26 +258,29 @@ class ArticleRetrievalTool(Toolkit):
             log_debug(f"Searching arXiv for: {query}")
             max_results = max_results or self.max_results_per_source
 
+            # Check cache first
+            cache_key = f"arxiv:{query}:{max_results}"
+            cached = self._get_cached(cache_key)
+            if cached:
+                return json.dumps(
+                    {
+                        "query": query,
+                        "source": "arxiv",
+                        "total_results": len(cached),
+                        "results": cached,
+                        "cached": True,
+                    },
+                    indent=2,
+                )
+
             # Run async function
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    # If loop is running, use nest_asyncio if available
-                    try:
-                        import nest_asyncio
-                        nest_asyncio.apply()
-                        articles = loop.run_until_complete(self._search_arxiv_async(query, max_results))
-                    except ImportError:
-                        # Fallback: create new event loop in thread
-                        import concurrent.futures
-                        with concurrent.futures.ThreadPoolExecutor() as executor:
-                            future = executor.submit(asyncio.run, self._search_arxiv_async(query, max_results))
-                            articles = future.result()
-                else:
-                    articles = loop.run_until_complete(self._search_arxiv_async(query, max_results))
-            except RuntimeError:
-                # No event loop, create one
-                articles = asyncio.run(self._search_arxiv_async(query, max_results))
+            articles = run_async(self._search_arxiv_async(query, max_results))
+
+            # Cache results
+            self._set_cache(cache_key, articles)
+
+            # Generate formatted citations for agent to use
+            formatted_citations = format_citations_list(articles, style="apa") if articles else ""
 
             return json.dumps(
                 {
@@ -216,6 +288,7 @@ class ArticleRetrievalTool(Toolkit):
                     "source": "arxiv",
                     "total_results": len(articles),
                     "results": articles,
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )
@@ -248,23 +321,29 @@ class ArticleRetrievalTool(Toolkit):
             log_debug(f"Searching Google Scholar for: {query}")
             max_results = max_results or self.max_results_per_source
 
+            # Check cache first
+            cache_key = f"scholar:{query}:{max_results}"
+            cached = self._get_cached(cache_key)
+            if cached:
+                return json.dumps(
+                    {
+                        "query": query,
+                        "source": "google_scholar",
+                        "total_results": len(cached),
+                        "results": cached,
+                        "cached": True,
+                    },
+                    indent=2,
+                )
+
             # Run async function
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    try:
-                        import nest_asyncio
-                        nest_asyncio.apply()
-                        articles = loop.run_until_complete(self._search_google_scholar_async(query, max_results))
-                    except ImportError:
-                        import concurrent.futures
-                        with concurrent.futures.ThreadPoolExecutor() as executor:
-                            future = executor.submit(asyncio.run, self._search_google_scholar_async(query, max_results))
-                            articles = future.result()
-                else:
-                    articles = loop.run_until_complete(self._search_google_scholar_async(query, max_results))
-            except RuntimeError:
-                articles = asyncio.run(self._search_google_scholar_async(query, max_results))
+            articles = run_async(self._search_google_scholar_async(query, max_results))
+
+            # Cache results
+            self._set_cache(cache_key, articles)
+
+            # Generate formatted citations for agent to use
+            formatted_citations = format_citations_list(articles, style="apa") if articles else ""
 
             return json.dumps(
                 {
@@ -272,6 +351,7 @@ class ArticleRetrievalTool(Toolkit):
                     "source": "google_scholar",
                     "total_results": len(articles),
                     "results": articles,
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )
@@ -304,6 +384,21 @@ class ArticleRetrievalTool(Toolkit):
             log_debug(f"Searching all sources for: {query}")
             max_per_source = max_per_source or self.max_results_per_source
 
+            # Check cache first
+            cache_key = f"all:{query}:{max_per_source}"
+            cached = self._get_cached(cache_key)
+            if cached:
+                return json.dumps(
+                    {
+                        "query": query,
+                        "sources": ["arxiv", "google_scholar"],
+                        "total_results": len(cached),
+                        "results": cached,
+                        "cached": True,
+                    },
+                    indent=2,
+                )
+
             # Search both sources concurrently
             async def search_all():
                 arxiv_task = self._search_arxiv_async(query, max_per_source)
@@ -333,22 +428,13 @@ class ArticleRetrievalTool(Toolkit):
                 return unique_articles
 
             # Run async function
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    try:
-                        import nest_asyncio
-                        nest_asyncio.apply()
-                        articles = loop.run_until_complete(search_all())
-                    except ImportError:
-                        import concurrent.futures
-                        with concurrent.futures.ThreadPoolExecutor() as executor:
-                            future = executor.submit(asyncio.run, search_all())
-                            articles = future.result()
-                else:
-                    articles = loop.run_until_complete(search_all())
-            except RuntimeError:
-                articles = asyncio.run(search_all())
+            articles = run_async(search_all())
+
+            # Cache results
+            self._set_cache(cache_key, articles)
+
+            # Generate formatted citations for agent to use
+            formatted_citations = format_citations_list(articles, style="apa") if articles else ""
 
             return json.dumps(
                 {
@@ -356,6 +442,7 @@ class ArticleRetrievalTool(Toolkit):
                     "sources": ["arxiv", "google_scholar"],
                     "total_results": len(articles),
                     "results": articles,
+                    "formatted_citations": formatted_citations,
                 },
                 indent=2,
             )

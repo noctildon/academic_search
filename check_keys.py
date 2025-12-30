@@ -4,15 +4,20 @@ import requests
 
 load_dotenv()
 
-API_KEY = os.getenv("OPENROUTER_API_KEY")
-
 
 def check_openrouter_key():
-    url = "https://openrouter.ai/api/v1/auth/key"
-    # url = "https://openrouter.ai/api/v1/key" # alternative endpoint
+    """Validate OpenRouter API key by making an actual API call."""
+    api_key = os.getenv("OPENROUTER_API_KEY")
 
+    if not api_key:
+        return {
+            "ok": False,
+            "error": "OPENROUTER_API_KEY is not set",
+        }
+
+    url = "https://openrouter.ai/api/v1/auth/key"
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
+        "Authorization": f"Bearer {api_key}",
     }
 
     try:
@@ -40,6 +45,95 @@ def check_openrouter_key():
         }
 
 
+def check_github_token():
+    """Check if GitHub token is set."""
+    github_token = os.getenv("GITHUB_TOKEN")
+
+    if not github_token:
+        return {
+            "ok": False,
+            "error": "GITHUB_TOKEN is not set",
+        }
+
+    return {
+        "ok": True,
+        "message": "GITHUB_TOKEN is set",
+    }
+
+
+def check_semantic_scholar_key():
+    """Check if Semantic Scholar API key is set."""
+    ss_key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+
+    if not ss_key:
+        return {
+            "ok": False,
+            "warning": "SEMANTIC_SCHOLAR_API_KEY is not set - rate limits will be lower",
+        }
+
+    return {
+        "ok": True,
+        "message": "SEMANTIC_SCHOLAR_API_KEY is set",
+    }
+
+
+def validate_all_keys():
+    """Validate all required and optional API keys.
+
+    Returns:
+        Dictionary with validation results for each key
+    """
+    results = {
+        "openrouter": check_openrouter_key(),
+        "github": check_github_token(),
+        "semantic_scholar": check_semantic_scholar_key(),
+    }
+
+    return results
+
+
+def print_validation_results(results):
+    """Pretty print validation results."""
+    print("\n" + "="*60)
+    print("API KEY VALIDATION")
+    print("="*60)
+
+    # OpenRouter (critical)
+    openrouter = results["openrouter"]
+    if openrouter["ok"]:
+        print(f"✓ OpenRouter API key valid: {openrouter.get('label', 'Unknown')}")
+        if openrouter.get("usage") is not None and openrouter.get("limit") is not None:
+            usage_pct = (openrouter["usage"] / openrouter["limit"]) * 100 if openrouter["limit"] > 0 else 0
+            print(f"  Usage: ${openrouter['usage']:.2f} / ${openrouter['limit']:.2f} ({usage_pct:.1f}%)")
+            if usage_pct > 80:
+                print(f"  ⚠ Warning: Usage is at {usage_pct:.1f}% of limit!")
+    else:
+        print(f"✗ OpenRouter API key invalid: {openrouter.get('error', 'Unknown error')}")
+
+    # GitHub token (critical for chat model)
+    github = results["github"]
+    if github["ok"]:
+        print(f"✓ {github['message']}")
+    else:
+        print(f"✗ {github['error']}")
+
+    # Semantic Scholar (optional)
+    ss = results["semantic_scholar"]
+    if ss["ok"]:
+        print(f"✓ {ss['message']}")
+    else:
+        print(f"⚠ {ss.get('warning', ss.get('error'))}")
+
+    print("="*60 + "\n")
+
+
 if __name__ == "__main__":
-    result = check_openrouter_key()
-    print(result)
+    results = validate_all_keys()
+    print_validation_results(results)
+
+    # Exit with error if critical keys are missing
+    if not results["openrouter"]["ok"] or not results["github"]["ok"]:
+        print("❌ Critical API keys are missing or invalid!")
+        exit(1)
+    else:
+        print("✅ All critical API keys are valid!")
