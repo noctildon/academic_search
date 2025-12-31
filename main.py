@@ -57,4 +57,11 @@ if __name__ == "__main__":
     Default port is 7777; change with port=... argument
     Visit os.agno.com and connect to this server
     """
-    agent_os.serve(app="main:app", reload=True)
+    agent_os.serve(
+        app="main:app",
+        reload=True,
+        host="0.0.0.0",
+        timeout_keep_alive=75,
+        ws_ping_interval=20,
+        ws_ping_timeout=20
+    )
