@@ -1,0 +1,46 @@
+"""Database configurations."""
+
+import os
+import asyncio
+from agno.db.sqlite import AsyncSqliteDb
+from agno.knowledge.knowledge import Knowledge
+from agno.knowledge.embedder.openai import OpenAIEmbedder
+from agno.vectordb.lancedb import LanceDb, SearchType
+
+
+def get_memories_db():
+    """Get the SQLite memories database."""
+    memories_db = AsyncSqliteDb(db_file="data/memories.db")
+
+    try:
+        loop = asyncio.get_running_loop()
+        # If event loop is already running, schedule the coroutine
+        loop.create_task(memories_db.clear_memories())
+    except RuntimeError:
+        # No event loop running, create one
+        asyncio.run(memories_db.clear_memories())
+
+    return memories_db
+
+
+def get_embedder():
+    """Get the OpenAI embedder for vector DB."""
+    return OpenAIEmbedder(
+        id="text-embedding-3-small",
+        api_key=os.getenv("GITHUB_TOKEN"),
+        base_url="https://models.github.ai/inference",
+    )
+
+
+def get_knowledge_base():
+    """Get the LanceDB knowledge base."""
+    embedder = get_embedder()
+
+    return Knowledge(
+        vector_db=LanceDb(
+            uri="data/lancedb",
+            table_name="knowledge",
+            search_type=SearchType.hybrid,
+            embedder=embedder,
+        )
+    )
