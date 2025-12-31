@@ -139,6 +139,13 @@ def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> 
                                         "year": paper.get("year"),
                                         "abstract": paper.get("abstract"),
                                         "source": paper.get("source"),
+                                        "doi": paper.get("doi"),
+                                        "citation_count": paper.get("citation_count", 0),
+                                        "reference_count": paper.get("reference_count", 0),
+                                        "venue": paper.get("venue"),
+                                        "publication_types": paper.get("publication_types", []),
+                                        "arxiv_id": paper.get("arxiv_id"),
+                                        "paper_id": paper.get("paper_id"),
                                     },
                                     extract_full_text=bool(pdf_url),
                                 )

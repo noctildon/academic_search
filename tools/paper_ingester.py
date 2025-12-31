@@ -113,6 +113,135 @@ class PaperIngester:
             log_error(f"Error extracting text from PDF {pdf_path}: {str(e)}")
             return {"text": "", "metadata": {}, "num_pages": 0}
 
+    def _chunk_paper_intelligently(
+        self,
+        text: str,
+        metadata: Dict[str, Any],
+        chunk_size: int = 1000,
+        overlap: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """Intelligently chunk paper text into semantic sections.
+
+        Args:
+            text: Full paper text
+            metadata: Paper metadata
+            chunk_size: Target chunk size in characters (default: 1000)
+            overlap: Overlap between chunks in characters (default: 200)
+
+        Returns:
+            List of chunk dictionaries with text and enhanced metadata
+        """
+        chunks = []
+
+        # Try to detect common section headers
+        section_patterns = [
+            ("abstract", r"(?i)\n\s*abstract\s*\n"),
+            ("introduction", r"(?i)\n\s*(1\.?\s+)?introduction\s*\n"),
+            ("related_work", r"(?i)\n\s*(2\.?\s+)?(related work|background|literature review)\s*\n"),
+            ("methods", r"(?i)\n\s*(3\.?\s+)?(methods?|methodology|approach)\s*\n"),
+            ("results", r"(?i)\n\s*(4\.?\s+)?(results?|experiments?|evaluation)\s*\n"),
+            ("discussion", r"(?i)\n\s*(5\.?\s+)?discussion\s*\n"),
+            ("conclusion", r"(?i)\n\s*(6\.?\s+)?conclusions?\s*\n"),
+            ("references", r"(?i)\n\s*references\s*\n"),
+        ]
+
+        import re
+
+        # Try to extract abstract separately (high-value chunk)
+        abstract_match = re.search(r"(?i)\babstract\b.*?\n\n(.{100,2000}?)\n\n", text, re.DOTALL)
+        if abstract_match:
+            abstract_text = abstract_match.group(1).strip()
+            if len(abstract_text) > 50:  # Ensure it's substantial
+                chunks.append({
+                    "text": f"Abstract: {abstract_text}",
+                    "chunk_type": "abstract",
+                    "section": "abstract",
+                    "page_number": 1,
+                })
+                log_debug("✓ Extracted abstract chunk")
+
+        # If text is short enough, store as single chunk
+        if len(text) <= chunk_size * 2:
+            chunks.append({
+                "text": text,
+                "chunk_type": "full_paper",
+                "section": "complete",
+                "page_number": None,
+            })
+            log_debug("✓ Paper fits in single chunk")
+            return chunks
+
+        # Otherwise, use sliding window chunking
+        # Split by paragraphs first for cleaner boundaries
+        paragraphs = text.split("\n\n")
+        current_chunk = ""
+        current_size = 0
+        chunk_number = 0
+
+        for paragraph in paragraphs:
+            paragraph = paragraph.strip()
+            if not paragraph:
+                continue
+
+            para_len = len(paragraph)
+
+            # If adding this paragraph exceeds chunk_size, save current chunk
+            if current_size + para_len > chunk_size and current_chunk:
+                chunk_number += 1
+
+                # Try to identify section type
+                section_type = "body"
+                for section_name, pattern in section_patterns:
+                    if re.search(pattern, current_chunk[:500]):
+                        section_type = section_name
+                        break
+
+                chunks.append({
+                    "text": current_chunk,
+                    "chunk_type": "section",
+                    "section": section_type,
+                    "page_number": None,
+                    "chunk_number": chunk_number,
+                })
+
+                # Keep overlap from previous chunk
+                if overlap > 0:
+                    # Take last few sentences for overlap
+                    sentences = current_chunk.split(". ")
+                    overlap_text = ". ".join(sentences[-2:]) if len(sentences) > 2 else ""
+                    current_chunk = overlap_text + "\n\n" + paragraph
+                    current_size = len(current_chunk)
+                else:
+                    current_chunk = paragraph
+                    current_size = para_len
+            else:
+                # Add paragraph to current chunk
+                if current_chunk:
+                    current_chunk += "\n\n" + paragraph
+                else:
+                    current_chunk = paragraph
+                current_size += para_len
+
+        # Add final chunk if not empty
+        if current_chunk.strip():
+            chunk_number += 1
+            section_type = "body"
+            for section_name, pattern in section_patterns:
+                if re.search(pattern, current_chunk[:500]):
+                    section_type = section_name
+                    break
+
+            chunks.append({
+                "text": current_chunk,
+                "chunk_type": "section",
+                "section": section_type,
+                "page_number": None,
+                "chunk_number": chunk_number,
+            })
+
+        log_info(f"✓ Created {len(chunks)} intelligent chunks from paper")
+        return chunks
+
     def add_paper_from_url(
         self,
         url: str,
@@ -159,13 +288,27 @@ class PaperIngester:
                     if metadata:
                         pdf_metadata.update(metadata)
 
-                    # Add to knowledge base with metadata
+                    # Add to knowledge base with intelligent chunking
                     if text:
-                        self.knowledge_base.add_content(
-                            text_content=text,
-                            metadata=pdf_metadata,
-                        )
-                        log_info(f"Successfully added paper from {url} to knowledge base")
+                        # Create intelligent chunks
+                        chunks = self._chunk_paper_intelligently(text, pdf_metadata)
+
+                        # Add each chunk to knowledge base
+                        for chunk in chunks:
+                            chunk_metadata = pdf_metadata.copy()
+                            chunk_metadata.update({
+                                "chunk_type": chunk.get("chunk_type"),
+                                "section": chunk.get("section"),
+                                "page_number": chunk.get("page_number"),
+                                "chunk_number": chunk.get("chunk_number"),
+                            })
+
+                            self.knowledge_base.add_content(
+                                text_content=chunk["text"],
+                                metadata=chunk_metadata,
+                            )
+
+                        log_info(f"Successfully added paper from {url} ({len(chunks)} chunks) to knowledge base")
                         return True
                     else:
                         log_error(f"No text extracted from PDF: {url}")
