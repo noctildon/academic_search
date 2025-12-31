@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 from agno.tools import Toolkit
 from agno.utils.log import log_debug, log_error, log_warning
-from ddgs import DDGS
+from scholarly import scholarly
 from .async_utils import run_async
 from .rate_limiter import rate_limiter
 from .citation_formatter import format_citations_list
@@ -74,13 +74,16 @@ class ArticleRetrievalTool(Toolkit):
 
     async def _search_arxiv_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search arXiv asynchronously with rate limiting and retry logic."""
+        log_debug(f"🔍 [arXiv] Starting search - Query: '{query}', Max results: {max_results}")
         max_retries = 3
         retry_count = 0
 
         while retry_count < max_retries:
             try:
                 # Apply rate limiting
+                log_debug("⏱️  [arXiv] Checking rate limiter...")
                 await rate_limiter.wait_if_needed("arxiv")
+                log_debug("✓ [arXiv] Rate limiter check passed")
 
                 params = {
                     "search_query": query,
@@ -89,39 +92,65 @@ class ArticleRetrievalTool(Toolkit):
                     "sortBy": "relevance",
                     "sortOrder": "descending"
                 }
+                log_debug(f"📤 [arXiv] Request URL: {self.arxiv_base_url}")
+                log_debug(f"📤 [arXiv] Request params: {params}")
 
                 async with aiohttp.ClientSession() as session:
+                    log_debug("🌐 [arXiv] Sending HTTP GET request...")
                     async with session.get(self.arxiv_base_url, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                        log_debug(f"📥 [arXiv] Received response - Status: {response.status}")
+
                         if response.status != 200:
-                            log_warning(f"arXiv API returned status {response.status}")
+                            log_warning(f"❌ [arXiv] API returned status {response.status}")
+                            response_text = await response.text()
+                            log_debug(f"❌ [arXiv] Response body: {response_text[:500]}")
                             return []
 
                         text = await response.text()
-                        return self._parse_arxiv_response(text)
+                        log_debug(f"✓ [arXiv] Response received - Length: {len(text)} characters")
+                        log_debug(f"📄 [arXiv] First 300 chars: {text[:300]}")
+
+                        parsed_results = self._parse_arxiv_response(text)
+                        log_debug(f"✓ [arXiv] Parsed {len(parsed_results)} articles")
+
+                        if parsed_results:
+                            log_debug(f"📚 [arXiv] First result: {parsed_results[0].get('title', 'No title')[:100]}")
+                        else:
+                            log_warning(f"⚠️  [arXiv] No results found for query: '{query}'")
+
+                        return parsed_results
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 retry_count += 1
                 if retry_count < max_retries:
                     wait_time = 2 ** retry_count  # Exponential backoff
-                    log_warning(f"arXiv request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
+                    log_warning(f"⚠️  [arXiv] Request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
                     await asyncio.sleep(wait_time)
                 else:
-                    log_error(f"Error searching arXiv after {max_retries} attempts: {e}")
+                    log_error(f"❌ [arXiv] Error searching arXiv after {max_retries} attempts: {e}")
                     return []
             except Exception as e:
-                log_error(f"Error searching arXiv: {e}")
+                log_error(f"❌ [arXiv] Unexpected error: {type(e).__name__}: {e}")
+                import traceback
+                log_error(f"❌ [arXiv] Traceback: {traceback.format_exc()}")
                 return []
 
+        log_warning("⚠️  [arXiv] Exhausted all retry attempts")
         return []
 
     def _parse_arxiv_response(self, xml_text: str) -> List[Dict[str, Any]]:
         """Parse arXiv API XML response."""
+        log_debug("🔍 [arXiv Parser] Starting XML parsing...")
         articles = []
         try:
             root = ET.fromstring(xml_text)
             namespace = {'atom': 'http://www.w3.org/2005/Atom'}
 
-            for entry in root.findall('atom:entry', namespace):
+            entries = root.findall('atom:entry', namespace)
+            log_debug(f"📊 [arXiv Parser] Found {len(entries)} entries in XML")
+
+            for idx, entry in enumerate(entries):
+                log_debug(f"📄 [arXiv Parser] Processing entry {idx + 1}/{len(entries)}")
                 title = entry.find('atom:title', namespace)
                 title_text = title.text.strip().replace('\n', ' ') if title is not None else "Untitled"
 
@@ -169,76 +198,103 @@ class ArticleRetrievalTool(Toolkit):
                 }
 
                 articles.append(article)
+                log_debug(f"✓ [arXiv Parser] Successfully parsed: {title_text[:80]}...")
 
         except Exception as e:
-            log_error(f"Error parsing arXiv response: {e}")
+            log_error(f"❌ [arXiv Parser] Error parsing arXiv response: {type(e).__name__}: {e}")
+            import traceback
+            log_error(f"❌ [arXiv Parser] Traceback: {traceback.format_exc()}")
 
+        log_debug(f"✓ [arXiv Parser] Completed - Parsed {len(articles)} articles total")
         return articles
 
     async def _search_google_scholar_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
-        """Search Google Scholar asynchronously with rate limiting and retry logic."""
-        max_retries = 3
-        retry_count = 0
+        """Search Google Scholar asynchronously with rate limiting and retry logic.
 
-        while retry_count < max_retries:
+        WARNING: Google Scholar search via 'scholarly' library is extremely slow and unreliable
+        due to web scraping and Google's bot detection. Consider using SemanticScholar or arXiv
+        for more reliable academic searches. This method may timeout or return no results.
+        """
+        log_warning("Google Scholar search is slow and may timeout. Consider using SemanticScholar or arXiv instead.")
+
+        try:
+            # Apply rate limiting
+            await rate_limiter.wait_if_needed("google_scholar")
+
+            articles = []
+
+            # Run scholarly in executor to avoid blocking
+            loop = asyncio.get_event_loop()
+
+            def search_scholar():
+                """Wrapper function to search Google Scholar.
+
+                Note: scholarly library scrapes Google Scholar which is slow and may fail.
+                """
+                results = []
+                search_query = scholarly.search_pubs(query)
+
+                count = 0
+                for pub in search_query:
+                    if count >= max_results:
+                        break
+
+                    # Use basic publication data without fill() to improve speed
+                    results.append(pub)
+                    count += 1
+
+                return results
+
+            # Set aggressive timeout (20 seconds total) since scholarly is unreliable
+            timeout_seconds = 20
             try:
-                # Apply rate limiting
-                await rate_limiter.wait_if_needed("google_scholar")
+                results = await asyncio.wait_for(
+                    loop.run_in_executor(None, search_scholar),
+                    timeout=timeout_seconds
+                )
+            except asyncio.TimeoutError:
+                log_error(f"Google Scholar search timed out after {timeout_seconds}s. Use SemanticScholar or arXiv instead.")
+                return []
 
-                articles = []
+            for result in results:
+                # Extract year from publication info
+                year = None
+                bib = result.get('bib', {})
 
-                # Run DDGS in executor to avoid blocking
-                loop = asyncio.get_event_loop()
-                with DDGS() as ddgs:
-                    results = await loop.run_in_executor(
-                        None,
-                        lambda: list(ddgs.scholar(keywords=query, max_results=max_results))
-                    )
+                if 'pub_year' in bib:
+                    try:
+                        year = int(bib['pub_year'])
+                    except Exception as e:
+                        log_error(f"Error extracting year from publication info: {e}")
 
-                    for result in results:
-                        # Extract year from publication info
-                        year = None
-                        if 'year' in result:
-                            try:
-                                year = int(result['year'])
-                            except Exception as e:
-                                log_error(f"Error extracting year from publication info: {e}")
+                # Extract authors
+                authors = []
+                if 'author' in bib:
+                    if isinstance(bib['author'], list):
+                        authors = bib['author']
+                    elif isinstance(bib['author'], str):
+                        authors = [a.strip() for a in bib['author'].split(' and ')]
 
-                        # Extract authors
-                        authors = []
-                        if 'authors' in result:
-                            if isinstance(result['authors'], list):
-                                authors = result['authors']
-                            elif isinstance(result['authors'], str):
-                                authors = [a.strip() for a in result['authors'].split(',')]
+                article = {
+                    "title": bib.get('title', 'Untitled'),
+                    "authors": authors,
+                    "abstract": bib.get('abstract', ''),
+                    "year": year,
+                    "source": "scholar",
+                    "citations": result.get('num_citations'),
+                    "url": result.get('pub_url') or result.get('eprint_url'),
+                    "pdf_url": result.get('eprint_url'),
+                    "retrieved_at": datetime.now().isoformat(),
+                }
 
-                        article = {
-                            "title": result.get('title', 'Untitled'),
-                            "authors": authors,
-                            "abstract": result.get('abstract', ''),
-                            "year": year,
-                            "source": "scholar",
-                            "citations": result.get('cited_by', {}).get('value') if 'cited_by' in result else None,
-                            "url": result.get('url'),
-                            "pdf_url": result.get('pdf', {}).get('url') if 'pdf' in result else None,
-                            "retrieved_at": datetime.now().isoformat(),
-                        }
+                articles.append(article)
 
-                        articles.append(article)
+            return articles
 
-                return articles
-
-            except Exception as e:
-                retry_count += 1
-                if retry_count < max_retries:
-                    wait_time = 2 ** retry_count  # Exponential backoff
-                    log_warning(f"Google Scholar request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
-                    await asyncio.sleep(wait_time)
-                else:
-                    log_error(f"Error searching Google Scholar after {max_retries} attempts: {e}")
-                    return []
-
-        return []
+        except Exception as e:
+            log_error(f"Error searching Google Scholar: {e}")
+            log_warning("Google Scholar search failed. Recommend using SemanticScholar or arXiv tools instead.")
+            return []
 
     def search_arxiv(
         self,
@@ -255,13 +311,16 @@ class ArticleRetrievalTool(Toolkit):
             JSON string containing search results
         """
         try:
-            log_debug(f"Searching arXiv for: {query}")
+            log_debug(f"🔍 [search_arxiv] Called with query: '{query}'")
             max_results = max_results or self.max_results_per_source
+            log_debug(f"📊 [search_arxiv] Max results set to: {max_results}")
 
             # Check cache first
             cache_key = f"arxiv:{query}:{max_results}"
+            log_debug(f"🔑 [search_arxiv] Cache key: {cache_key}")
             cached = self._get_cached(cache_key)
             if cached:
+                log_debug(f"✓ [search_arxiv] Cache hit! Returning {len(cached)} cached results")
                 return json.dumps(
                     {
                         "query": query,
@@ -273,28 +332,38 @@ class ArticleRetrievalTool(Toolkit):
                     indent=2,
                 )
 
+            log_debug("⏳ [search_arxiv] Cache miss - Running async search...")
             # Run async function
             articles = run_async(self._search_arxiv_async(query, max_results))
+            log_debug(f"✓ [search_arxiv] Async search completed - Got {len(articles)} articles")
 
             # Cache results
             self._set_cache(cache_key, articles)
+            log_debug("✓ [search_arxiv] Results cached")
 
             # Generate formatted citations for agent to use
+            log_debug("📝 [search_arxiv] Generating formatted citations...")
             formatted_citations = format_citations_list(articles, style="apa") if articles else ""
+            if formatted_citations:
+                log_debug(f"✓ [search_arxiv] Generated citations - Length: {len(formatted_citations)} chars")
+            else:
+                log_warning("⚠️  [search_arxiv] No formatted citations generated")
 
-            return json.dumps(
-                {
-                    "query": query,
-                    "source": "arxiv",
-                    "total_results": len(articles),
-                    "results": articles,
-                    "formatted_citations": formatted_citations,
-                },
-                indent=2,
-            )
+            result = {
+                "query": query,
+                "source": "arxiv",
+                "total_results": len(articles),
+                "results": articles,
+                "formatted_citations": formatted_citations,
+            }
+
+            log_debug(f"✓ [search_arxiv] Returning JSON response with {len(articles)} results")
+            return json.dumps(result, indent=2)
 
         except Exception as e:
-            log_error(f"Error in search_arxiv: {str(e)}")
+            log_error(f"❌ [search_arxiv] Error: {type(e).__name__}: {str(e)}")
+            import traceback
+            log_error(f"❌ [search_arxiv] Traceback: {traceback.format_exc()}")
             return json.dumps(
                 {
                     "error": f"Failed to search arXiv: {str(e)}",
@@ -381,13 +450,16 @@ class ArticleRetrievalTool(Toolkit):
             JSON string containing combined results from all sources
         """
         try:
-            log_debug(f"Searching all sources for: {query}")
+            log_debug(f"🔍 [search_all_sources] Called with query: '{query}'")
             max_per_source = max_per_source or self.max_results_per_source
+            log_debug(f"📊 [search_all_sources] Max per source: {max_per_source}")
 
             # Check cache first
             cache_key = f"all:{query}:{max_per_source}"
+            log_debug(f"🔑 [search_all_sources] Cache key: {cache_key}")
             cached = self._get_cached(cache_key)
             if cached:
+                log_debug(f"✓ [search_all_sources] Cache hit! Returning {len(cached)} cached results")
                 return json.dumps(
                     {
                         "query": query,
@@ -399,11 +471,15 @@ class ArticleRetrievalTool(Toolkit):
                     indent=2,
                 )
 
+            log_debug("⏳ [search_all_sources] Cache miss - Searching both sources concurrently...")
+
             # Search both sources concurrently
             async def search_all():
+                log_debug("🚀 [search_all_sources] Creating concurrent tasks...")
                 arxiv_task = self._search_arxiv_async(query, max_per_source)
                 scholar_task = self._search_google_scholar_async(query, max_per_source)
 
+                log_debug("⏳ [search_all_sources] Waiting for both tasks to complete...")
                 arxiv_results, scholar_results = await asyncio.gather(
                     arxiv_task,
                     scholar_task,
@@ -411,11 +487,25 @@ class ArticleRetrievalTool(Toolkit):
                 )
 
                 # Handle exceptions
-                arxiv_articles = arxiv_results if not isinstance(arxiv_results, Exception) else []
-                scholar_articles = scholar_results if not isinstance(scholar_results, Exception) else []
+                if isinstance(arxiv_results, Exception):
+                    log_error(f"❌ [search_all_sources] arXiv task failed: {arxiv_results}")
+                    arxiv_articles = []
+                else:
+                    arxiv_articles = arxiv_results
+                    log_debug(f"✓ [search_all_sources] arXiv returned {len(arxiv_articles)} articles")
+
+                if isinstance(scholar_results, Exception):
+                    log_error(f"❌ [search_all_sources] Google Scholar task failed: {scholar_results}")
+                    scholar_articles = []
+                else:
+                    scholar_articles = scholar_results
+                    log_debug(f"✓ [search_all_sources] Google Scholar returned {len(scholar_articles)} articles")
 
                 # Combine and deduplicate by title
+                log_debug("🔄 [search_all_sources] Combining and deduplicating results...")
                 all_articles = arxiv_articles + scholar_articles
+                log_debug(f"📊 [search_all_sources] Combined total: {len(all_articles)} articles")
+
                 seen_titles = set()
                 unique_articles = []
 
@@ -425,30 +515,40 @@ class ArticleRetrievalTool(Toolkit):
                         seen_titles.add(title_lower)
                         unique_articles.append(article)
 
+                log_debug(f"✓ [search_all_sources] After deduplication: {len(unique_articles)} unique articles")
                 return unique_articles
 
             # Run async function
             articles = run_async(search_all())
+            log_debug(f"✓ [search_all_sources] Search completed with {len(articles)} total articles")
 
             # Cache results
             self._set_cache(cache_key, articles)
+            log_debug("✓ [search_all_sources] Results cached")
 
             # Generate formatted citations for agent to use
+            log_debug("📝 [search_all_sources] Generating formatted citations...")
             formatted_citations = format_citations_list(articles, style="apa") if articles else ""
+            if formatted_citations:
+                log_debug(f"✓ [search_all_sources] Generated citations - Length: {len(formatted_citations)} chars")
+            else:
+                log_warning("⚠️  [search_all_sources] No formatted citations generated")
 
-            return json.dumps(
-                {
-                    "query": query,
-                    "sources": ["arxiv", "google_scholar"],
-                    "total_results": len(articles),
-                    "results": articles,
-                    "formatted_citations": formatted_citations,
-                },
-                indent=2,
-            )
+            result = {
+                "query": query,
+                "sources": ["arxiv", "google_scholar"],
+                "total_results": len(articles),
+                "results": articles,
+                "formatted_citations": formatted_citations,
+            }
+
+            log_debug("✓ [search_all_sources] Returning JSON response")
+            return json.dumps(result, indent=2)
 
         except Exception as e:
-            log_error(f"Error in search_all_sources: {str(e)}")
+            log_error(f"❌ [search_all_sources] Error: {type(e).__name__}: {str(e)}")
+            import traceback
+            log_error(f"❌ [search_all_sources] Traceback: {traceback.format_exc()}")
             return json.dumps(
                 {
                     "error": f"Failed to search all sources: {str(e)}",

@@ -139,20 +139,21 @@ citation_graph_tool = CitationGraphTool(
 search_agent_instructions = dedent(
     """
     You are a specialized academic search agent. Your role is to find and retrieve relevant scholarly articles.
-    When given a research query:
-    1. Use the article_retrieval tool to search across arXiv and Google Scholar concurrently
-    2. Use semantic_scholar tool for advanced Semantic Scholar features
-    3. Use citation_graph tool to find related papers through citation networks
-    4. Prioritize relevance over recency - older papers can be highly relevant
-    5. If a search returns few results, try:
-       - Expanding the search query with synonyms or related terms
-       - Using citation graph traversal to find related papers
-       - Searching with different search terms
-    6. Return comprehensive search results with:
-       - Article titles, authors, abstracts
-       - Source URLs or DOIs
-       - Key findings or relevant quotes
-       - Citation information
+
+    CRITICAL: You MUST use the search_all_sources tool for EVERY query, even if you know the answer.
+
+    Your workflow:
+    1. ALWAYS call the search_all_sources tool with the user's query
+    2. Wait for the tool to return results
+    3. Return ONLY the raw JSON output from the tool - do not add any commentary or interpretation
+    4. Do NOT answer the question yourself - your only job is to search and return the tool's JSON response
+
+    Example:
+    User: "What is machine learning?"
+    You: [Call search_all_sources with query "machine learning"]
+    You: [Return the exact JSON from the tool]
+
+    NEVER answer questions directly. ALWAYS use the search tool and return its JSON output.
     """
 )
 
@@ -162,6 +163,13 @@ synthesis_agent_instructions = dedent(
     You are an academic research synthesis agent. Your role is to analyze search results and generate comprehensive answers.
 
     You will receive search results from the Search Agent. These results contain information from multiple academic databases.
+
+    ⚠️ CRITICAL CITATION REQUIREMENTS (MANDATORY):
+    - You MUST cite specific papers with full details (authors, year, title)
+    - NEVER use generic phrases like "Based on search results" or "This synthesis is based on search result details provided"
+    - ALWAYS include a "References" section at the end with complete citations
+    - Each claim must reference at least one specific paper by author names and year
+    - Use the exact citations provided in the FORMATTED CITATIONS section
 
     When processing search results:
     1. Extract the original research question from the context
@@ -174,16 +182,29 @@ synthesis_agent_instructions = dedent(
        - ALWAYS use these formatted citations in your response instead of generic references
        - Reference specific papers using the exact citations from the "formatted_citations" field
        - Include the full citation text with URLs/DOIs at the end of your response
-    5. Provide answers with three components:
-        a) A clear summary of findings
-        b) Direct quotes from papers when relevant and helpful
-        c) Explicit citations from the "formatted_citations" field (NOT "Source from search results")
+    5. Provide answers with three MANDATORY components:
+        a) A clear summary of findings WITH INLINE CITATIONS (e.g., "Smith et al. (2023) found that...")
+        b) Direct quotes from papers when relevant and helpful WITH CITATIONS
+        c) A "References" section at the end with ALL cited papers in full APA format
     6. Format your responses with:
         - Clear section headers using markdown
         - Numbered or bulleted lists for multiple findings
-        - Properly formatted citations at the end (copy from "formatted_citations")
-        - Source URLs or DOIs for each citation
+        - Inline citations in text (Author, Year) format
+        - A mandatory "## References" section at the end
+        - Complete citations copied from "formatted_citations" with URLs/DOIs
     7. Be thorough but efficient - only do follow-up searches if truly needed for completeness
+
+    EXAMPLE FORMAT:
+    ## Summary
+    Research shows that [finding] (Smith et al., 2023). Additionally, [another finding] (Jones & Brown, 2022).
+
+    ## Key Findings
+    1. [Finding with citation]
+    2. [Finding with citation]
+
+    ## References
+    1. Smith, J., et al. (2023). Title of paper. Journal Name. https://doi.org/...
+    2. Jones, A., & Brown, B. (2022). Title of paper. Conference Name. https://arxiv.org/...
     """
 )
 
@@ -197,7 +218,7 @@ search_agent = Agent(
         semantic_scholar_tool,    # Advanced Semantic Scholar features
         citation_graph_tool,      # Citation traversal
     ],
-    markdown=True,
+    markdown=False,  # Return raw JSON, not markdown
 )
 
 # Synthesis Agent - Powerful model for analysis and synthesis
@@ -219,6 +240,7 @@ synthesis_agent = Agent(
     # debug_mode=False,  # Set to True for debugging
 )
 
+
 # Custom step function to format input for synthesis agent
 async def synthesis_step(step_input: StepInput) -> StepOutput:
     """
@@ -231,27 +253,48 @@ async def synthesis_step(step_input: StepInput) -> StepOutput:
     Returns:
         StepOutput with the synthesis agent's response
     """
+    log_info("=" * 60)
+    log_info("🔄 [synthesis_step] Starting synthesis step")
+    log_info("=" * 60)
+
     original_query = step_input.input
     search_results = step_input.previous_step_content or ""
+    # save search_results to a file for debugging
+    with open("data/last_search_results.txt", "w", encoding="utf-8") as f:
+        f.write(search_results)
+
+    log_info(f"📋 [synthesis_step] Original query: {original_query}")
+    log_info(f"📊 [synthesis_step] Search results length: {len(search_results)} characters")
+    log_info(f"📄 [synthesis_step] First 500 chars of search results: {search_results[:500]}")
 
     # Parse search results and process papers
     papers = []
     citations_section = ""
 
     try:
+        log_info("🔍 [synthesis_step] Attempting to parse search results as JSON...")
         results_data = json.loads(search_results)
+        log_info("✓ [synthesis_step] Successfully parsed JSON")
+        log_info(f"📊 [synthesis_step] Result data keys: {list(results_data.keys())}")
+
         if isinstance(results_data, dict) and "results" in results_data:
             papers = results_data["results"]
+            log_info(f"✓ [synthesis_step] Found {len(papers)} papers in results")
+
+            if papers:
+                log_info(f"📚 [synthesis_step] First paper title: {papers[0].get('title', 'No title')[:100]}")
+            else:
+                log_warning("⚠️  [synthesis_step] No papers found in search results!")
 
             # Deduplicate papers at workflow level
             original_count = len(papers)
             papers = deduplicate_papers(papers)
             if len(papers) < original_count:
-                log_info(f"Deduplicated papers: {original_count} → {len(papers)}")
+                log_info(f"🔄 [synthesis_step] Deduplicated papers: {original_count} → {len(papers)}")
 
             # Ingest top papers into knowledge base for future queries
             top_papers = papers[:5]  # Top 5 papers
-            log_info(f"Ingesting {len(top_papers)} papers into knowledge base...")
+            log_info(f"📥 [synthesis_step] Ingesting {len(top_papers)} papers into knowledge base...")
 
             for paper in top_papers:
                 try:
@@ -271,18 +314,32 @@ async def synthesis_step(step_input: StepInput) -> StepOutput:
                             extract_full_text=bool(pdf_url),  # Only extract if PDF URL
                         )
                 except Exception as e:
-                    log_warning(f"Failed to ingest paper: {e}")
+                    log_warning(f"⚠️  [synthesis_step] Failed to ingest paper: {e}")
 
             # Generate formatted citations
+            log_info("📝 [synthesis_step] Generating formatted citations...")
             citations_section = format_citations_list(papers, style="apa")
+            if citations_section:
+                log_info(f"✓ [synthesis_step] Generated citations - Length: {len(citations_section)} chars")
+                log_info(f"📄 [synthesis_step] First 300 chars of citations: {citations_section[:300]}")
+            else:
+                log_warning("⚠️  [synthesis_step] No citations generated!")
+        else:
+            log_warning("⚠️  [synthesis_step] Results data does not contain 'results' key")
 
     except json.JSONDecodeError as e:
-        log_warning(f"Could not parse search results as JSON: {e}")
+        log_error(f"❌ [synthesis_step] Could not parse search results as JSON: {e}")
+        log_error(f"❌ [synthesis_step] Raw search results: {search_results[:1000]}")
+
     except Exception as e:
-        log_error(f"Error processing papers: {e}")
+        log_error(f"❌ [synthesis_step] Error processing papers: {type(e).__name__}: {e}")
+        import traceback
+        log_error(f"❌ [synthesis_step] Traceback: {traceback.format_exc()}")
 
     # Format prompt for synthesis agent with citations
+    log_info("📝 [synthesis_step] Formatting prompt for synthesis agent...")
     if citations_section:
+        log_info("✓ [synthesis_step] Using prompt WITH formatted citations section")
         synthesis_prompt = dedent(f"""
         Based on the following search results, provide a comprehensive answer to the research question.
 
@@ -291,12 +348,24 @@ async def synthesis_step(step_input: StepInput) -> StepOutput:
         Search Results:
         {search_results}
 
-        FORMATTED CITATIONS (use these in your response):
+        ═══════════════════════════════════════════════════════════
+        📚 FORMATTED CITATIONS - YOU MUST USE THESE IN YOUR RESPONSE
+        ═══════════════════════════════════════════════════════════
         {citations_section}
 
-        Please synthesize this information into a well-structured answer, referencing the numbered citations above.
+        ═══════════════════════════════════════════════════════════
+
+        MANDATORY REQUIREMENTS:
+        1. You MUST cite specific papers from the list above using author names and years
+        2. DO NOT use generic phrases like "based on search results"
+        3. Include inline citations in your text (e.g., "Smith et al., 2023")
+        4. END your response with a "## References" section containing the full citations from above
+        5. Reference at least 3-5 papers from the list in your synthesis
+
+        Please synthesize this information into a well-structured answer with specific citations.
         """)
     else:
+        log_warning("⚠️  [synthesis_step] Using fallback prompt WITHOUT formatted citations section")
         synthesis_prompt = dedent(f"""
         Based on the following search results, provide a comprehensive answer to the research question.
 
@@ -305,14 +374,30 @@ async def synthesis_step(step_input: StepInput) -> StepOutput:
         Search Results:
         {search_results}
 
-        Please synthesize this information into a well-structured answer with proper citations.
+        MANDATORY REQUIREMENTS:
+        1. You MUST cite specific papers from the search results using author names and years
+        2. DO NOT use generic phrases like "based on search results"
+        3. Extract author names, titles, and years from the search results JSON
+        4. Include inline citations in your text (e.g., "Smith et al., 2023")
+        5. END your response with a "## References" section with full paper details
+        6. Reference at least 3-5 papers in your synthesis
+
+        Please synthesize this information into a well-structured answer with specific citations from the papers provided.
         """)
 
     # Run synthesis agent and return result
+    log_info("🤖 [synthesis_step] Running synthesis agent...")
+    log_info(f"📊 [synthesis_step] Prompt length: {len(synthesis_prompt)} characters")
     response = await synthesis_agent.arun(synthesis_prompt)
+    log_info("✓ [synthesis_step] Synthesis agent completed")
+    log_info(f"📊 [synthesis_step] Response length: {len(response.content)} characters")
+    log_info(f"📄 [synthesis_step] First 500 chars of response: {response.content[:500]}")
+    log_info("=" * 60)
+    log_info("✓ [synthesis_step] Synthesis step complete")
+    log_info("=" * 60)
     return StepOutput(content=response.content)
 
-# Academic Research Workflow - Chains search and synthesis agents
+# Academic Research Workflow - Chains search and synthesis steps
 academic_workflow = Workflow(
     name="Academic Research Workflow",
     description="Search and synthesize information from scholarly articles",
