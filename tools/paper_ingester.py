@@ -141,7 +141,7 @@ class PaperIngester:
                     # Add to knowledge base with metadata
                     if text:
                         self.knowledge_base.add_content(
-                            content=text,
+                            text_content=text,
                             metadata=pdf_metadata,
                         )
                         log_info(f"Successfully added paper from {url} to knowledge base")

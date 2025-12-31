@@ -50,6 +50,7 @@ chat_llm = AzureAIFoundry(
 search_model = OpenRouter(
     id=os.getenv("SEARCH_MODEL_ID", "openai/gpt-4o-mini"),
     api_key=os.getenv("OPENROUTER_API_KEY"),
+    max_tokens=16000,  # Increased to handle large search results
 )
 
 synthesis_model = OpenRouter(
@@ -259,13 +260,37 @@ async def synthesis_step(step_input: StepInput) -> StepOutput:
 
     original_query = step_input.input
     search_results = step_input.previous_step_content or ""
+
+    # Validate JSON before saving
+    is_valid_json = False
+    try:
+        json.loads(search_results)
+        is_valid_json = True
+        log_info("✓ [synthesis_step] Search results are valid JSON")
+    except json.JSONDecodeError as e:
+        log_error(f"❌ [synthesis_step] Search results are INVALID JSON: {e}")
+        log_error(f"❌ [synthesis_step] Truncation detected at position: {e.pos}")
+
     # save search_results to a file for debugging
     with open("data/last_search_results.txt", "w", encoding="utf-8") as f:
         f.write(search_results)
 
+    if not is_valid_json:
+        log_warning("⚠️  [synthesis_step] Attempting to repair truncated JSON...")
+        # Try to close any open structures
+        search_results_repaired = search_results.rstrip() + '"}}]}'  # Common ending for search results
+        try:
+            json.loads(search_results_repaired)
+            search_results = search_results_repaired
+            log_info("✓ [synthesis_step] Successfully repaired JSON")
+        except Exception as e:
+            log_error("❌ [synthesis_step] Could not repair JSON - proceeding with truncated data")
+            log_error(f"❌ [synthesis_step] Repair error: {e}")
+
     log_info(f"📋 [synthesis_step] Original query: {original_query}")
     log_info(f"📊 [synthesis_step] Search results length: {len(search_results)} characters")
     log_info(f"📄 [synthesis_step] First 500 chars of search results: {search_results[:500]}")
+    log_info(f"📄 [synthesis_step] Last 500 chars of search results: {search_results[-500:]}")
 
     # Parse search results and process papers
     papers = []
