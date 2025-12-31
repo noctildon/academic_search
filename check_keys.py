@@ -1,13 +1,14 @@
 from dotenv import load_dotenv
 import os
 import requests
+from typing import Dict, Any
 
 load_dotenv()
 
 
-def check_openrouter_key():
+def check_openrouter_key() -> Dict[str, Any]:
     """Validate OpenRouter API key by making an actual API call."""
-    api_key = os.getenv("OPENROUTER_API_KEY")
+    api_key: str | None = os.getenv("OPENROUTER_API_KEY")
 
     if not api_key:
         return {
@@ -45,9 +46,9 @@ def check_openrouter_key():
         }
 
 
-def check_github_token():
+def check_github_token() -> Dict[str, Any]:
     """Check if GitHub token is set."""
-    github_token = os.getenv("GITHUB_TOKEN")
+    github_token: str | None = os.getenv("GITHUB_TOKEN")
 
     if not github_token:
         return {
@@ -61,9 +62,9 @@ def check_github_token():
     }
 
 
-def check_semantic_scholar_key():
+def check_semantic_scholar_key() -> Dict[str, Any]:
     """Check if Semantic Scholar API key is set."""
-    ss_key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+    ss_key: str | None = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
 
     if not ss_key:
         return {
@@ -77,13 +78,13 @@ def check_semantic_scholar_key():
     }
 
 
-def validate_all_keys():
+def validate_all_keys() -> Dict[str, Dict[str, Any]]:
     """Validate all required and optional API keys.
 
     Returns:
         Dictionary with validation results for each key
     """
-    results = {
+    results: Dict[str, Dict[str, Any]] = {
         "openrouter": check_openrouter_key(),
         "github": check_github_token(),
         "semantic_scholar": check_semantic_scholar_key(),
@@ -92,14 +93,14 @@ def validate_all_keys():
     return results
 
 
-def print_validation_results(results):
+def print_validation_results(results: Dict[str, Dict[str, Any]]) -> None:
     """Pretty print validation results."""
     print("\n" + "="*60)
     print("API KEY VALIDATION")
     print("="*60)
 
     # OpenRouter (critical)
-    openrouter = results["openrouter"]
+    openrouter: Dict[str, Any] = results["openrouter"]
     if openrouter["ok"]:
         print(f"✓ OpenRouter API key valid: {openrouter.get('label', 'Unknown')}")
         if openrouter.get("usage") is not None and openrouter.get("limit") is not None:
@@ -111,14 +112,14 @@ def print_validation_results(results):
         print(f"✗ OpenRouter API key invalid: {openrouter.get('error', 'Unknown error')}")
 
     # GitHub token (critical for chat model)
-    github = results["github"]
+    github: Dict[str, Any] = results["github"]
     if github["ok"]:
         print(f"✓ {github['message']}")
     else:
         print(f"✗ {github['error']}")
 
     # Semantic Scholar (optional)
-    ss = results["semantic_scholar"]
+    ss: Dict[str, Any] = results["semantic_scholar"]
     if ss["ok"]:
         print(f"✓ {ss['message']}")
     else:

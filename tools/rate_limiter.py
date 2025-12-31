@@ -9,7 +9,7 @@ from typing import Dict
 class RateLimiter:
     """Shared rate limiter for API calls across all tools."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize rate limiter with API-specific intervals."""
         self.last_call: Dict[str, float] = defaultdict(float)
         self.min_intervals: Dict[str, float] = {
@@ -18,7 +18,7 @@ class RateLimiter:
             "google_scholar": 1.0,  # Conservative: 1 call/sec
         }
 
-    async def wait_if_needed(self, api_name: str):
+    async def wait_if_needed(self, api_name: str) -> None:
         """Wait if needed to respect rate limit for the specified API.
 
         Args:
@@ -34,7 +34,7 @@ class RateLimiter:
 
         self.last_call[api_name] = time.time()
 
-    def update_interval(self, api_name: str, interval: float):
+    def update_interval(self, api_name: str, interval: float) -> None:
         """Update the minimum interval for a specific API.
 
         Args:
@@ -45,4 +45,4 @@ class RateLimiter:
 
 
 # Global rate limiter instance
-rate_limiter = RateLimiter()
+rate_limiter: RateLimiter = RateLimiter()

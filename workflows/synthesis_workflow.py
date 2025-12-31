@@ -2,14 +2,18 @@
 
 import json
 from textwrap import dedent
+from typing import Callable, Awaitable, List, Dict, Any
+from agno.agent import Agent
+from agno.knowledge.knowledge import Knowledge
 from agno.workflow.workflow import Workflow
 from agno.workflow.types import StepInput, StepOutput
 from agno.utils.log import log_info, log_warning, log_error
+from agno.db.sqlite import AsyncSqliteDb
 from tools import format_citations_list, PaperIngester
 from utils import deduplicate_papers
 
 
-def create_synthesis_step(synthesis_agent, knowledge_base):
+def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> Callable[[StepInput], Awaitable[StepOutput]]:
     """Create the synthesis step function.
 
     Args:
@@ -20,7 +24,7 @@ def create_synthesis_step(synthesis_agent, knowledge_base):
         Async function for synthesis step
     """
     # Initialize paper ingester
-    paper_ingester = PaperIngester(
+    paper_ingester: PaperIngester = PaperIngester(
         knowledge_base=knowledge_base,
         download_dir="data/papers"
     )
@@ -40,11 +44,11 @@ def create_synthesis_step(synthesis_agent, knowledge_base):
         log_info("🔄 [synthesis_step] Starting synthesis step")
         log_info("=" * 60)
 
-        original_query = step_input.input
-        search_results = step_input.previous_step_content or ""
+        original_query: str = step_input.input
+        search_results: str = step_input.previous_step_content or ""
 
         # Validate JSON before saving
-        is_valid_json = False
+        is_valid_json: bool = False
         try:
             json.loads(search_results)
             is_valid_json = True
@@ -75,8 +79,8 @@ def create_synthesis_step(synthesis_agent, knowledge_base):
         log_info(f"📄 [synthesis_step] Last 500 chars of search results: {search_results[-500:]}")
 
         # Parse search results and process papers
-        papers = []
-        citations_section = ""
+        papers: List[Dict[str, Any]] = []
+        citations_section: str = ""
 
         try:
             log_info("🔍 [synthesis_step] Attempting to parse search results as JSON...")
@@ -219,7 +223,7 @@ def create_synthesis_step(synthesis_agent, knowledge_base):
     return synthesis_step
 
 
-def create_academic_workflow(search_agent, synthesis_step, memories_db):
+def create_academic_workflow(search_agent: Agent, synthesis_step: Callable[[StepInput], Awaitable[StepOutput]], memories_db: AsyncSqliteDb) -> Workflow:
     """Create the academic research workflow.
 
     Args:

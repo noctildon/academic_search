@@ -19,8 +19,8 @@ class CitationGraphTool(Toolkit):
         max_depth: int = 2,
         max_papers_per_level: int = 10,
         rate_limit_delay: float = 0.1,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         """Initialize citation graph tool.
 
         Args:
@@ -28,12 +28,13 @@ class CitationGraphTool(Toolkit):
             max_depth: Maximum depth to traverse (default 2)
             max_papers_per_level: Maximum papers to fetch per level (default 10)
             rate_limit_delay: Delay between API calls in seconds (default 0.1)
+            **kwargs: Additional arguments passed to parent class
         """
-        self.api_key = api_key or os.getenv("SEMANTIC_SCHOLAR_API_KEY")
-        self.max_depth = max_depth
-        self.max_papers_per_level = max_papers_per_level
-        self.rate_limit_delay = rate_limit_delay
-        self.base_url = "https://api.semanticscholar.org/graph/v1"
+        self.api_key: Optional[str] = api_key or os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+        self.max_depth: int = max_depth
+        self.max_papers_per_level: int = max_papers_per_level
+        self.rate_limit_delay: float = rate_limit_delay
+        self.base_url: str = "https://api.semanticscholar.org/graph/v1"
 
         tools = [self.traverse_citations, self.traverse_references, self.find_related_papers]
         super().__init__(name="citation_graph", tools=tools, **kwargs)

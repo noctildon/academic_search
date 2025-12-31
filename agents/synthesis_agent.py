@@ -1,12 +1,16 @@
 """Synthesis agent configuration."""
 
 import os
+from typing import Any
 from agno.agent import Agent
+from agno.models.openrouter import OpenRouter
+from agno.db.sqlite import AsyncSqliteDb
+from agno.knowledge.knowledge import Knowledge
 from tools import ArticleRetrievalTool, CitationGraphTool
 from .instructions import SYNTHESIS_AGENT_INSTRUCTIONS
 
 
-def create_synthesis_agent(model, memories_db, knowledge_base):
+def create_synthesis_agent(model: OpenRouter, memories_db: AsyncSqliteDb, knowledge_base: Knowledge) -> Agent:
     """Create and configure the synthesis agent.
 
     Args:
@@ -18,11 +22,11 @@ def create_synthesis_agent(model, memories_db, knowledge_base):
         Configured Agent instance for synthesis operations
     """
     # Initialize tools that synthesis agent can use for follow-up
-    article_retrieval_tool = ArticleRetrievalTool(
+    article_retrieval_tool: ArticleRetrievalTool = ArticleRetrievalTool(
         max_results_per_source=10,
         cache_ttl_hours=24,
     )
-    citation_graph_tool = CitationGraphTool(
+    citation_graph_tool: CitationGraphTool = CitationGraphTool(
         api_key=os.getenv("SEMANTIC_SCHOLAR_API_KEY"),
         max_depth=2,
         max_papers_per_level=10,

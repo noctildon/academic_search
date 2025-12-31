@@ -2,15 +2,16 @@
 
 import os
 import asyncio
+from typing import Literal
 from agno.db.sqlite import AsyncSqliteDb
 from agno.knowledge.knowledge import Knowledge
 from agno.knowledge.embedder.openai import OpenAIEmbedder
 from agno.vectordb.lancedb import LanceDb, SearchType
 
 
-def get_memories_db():
+def get_memories_db() -> AsyncSqliteDb:
     """Get the SQLite memories database."""
-    memories_db = AsyncSqliteDb(db_file="data/memories.db")
+    memories_db: AsyncSqliteDb = AsyncSqliteDb(db_file="data/memories.db")
 
     try:
         loop = asyncio.get_running_loop()
@@ -23,7 +24,7 @@ def get_memories_db():
     return memories_db
 
 
-def get_embedder(choice='openrouter'):
+def get_embedder(choice: Literal['openrouter', 'github'] = 'openrouter') -> OpenAIEmbedder:
     """Get the embedder model for vector DB."""
     if choice == 'openrouter':
         return OpenAIEmbedder(
@@ -43,9 +44,9 @@ def get_embedder(choice='openrouter'):
         raise ValueError(f"Unknown embedder choice: {choice}")
 
 
-def get_knowledge_base():
+def get_knowledge_base() -> Knowledge:
     """Get the LanceDB knowledge base."""
-    embedder = get_embedder()
+    embedder: OpenAIEmbedder = get_embedder()
 
     return Knowledge(
         vector_db=LanceDb(

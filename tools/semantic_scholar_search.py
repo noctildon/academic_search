@@ -17,19 +17,20 @@ class SemanticScholarSearchTool(Toolkit):
         api_key: Optional[str] = None,
         max_results: Optional[int] = 10,
         rate_limit_delay: float = 0.1,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         """Initialize Semantic Scholar search tool.
 
         Args:
             api_key: Semantic Scholar API key (optional, uses free tier if not provided)
             max_results: Maximum number of results to return (default 10)
             rate_limit_delay: Delay between API calls in seconds (default 0.1)
+            **kwargs: Additional arguments passed to parent class
         """
-        self.api_key = api_key or os.getenv("SEMANTIC_SCHOLAR_API_KEY")
-        self.max_results = max_results or 10
-        self.rate_limit_delay = rate_limit_delay
-        self.base_url = "https://api.semanticscholar.org/graph/v1"
+        self.api_key: Optional[str] = api_key or os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+        self.max_results: int = max_results or 10
+        self.rate_limit_delay: float = rate_limit_delay
+        self.base_url: str = "https://api.semanticscholar.org/graph/v1"
 
         tools = [self.search_semantic_scholar, self.get_paper_details]
         super().__init__(name="semantic_scholar_search", tools=tools, **kwargs)

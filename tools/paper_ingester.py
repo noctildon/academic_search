@@ -7,21 +7,22 @@ import tempfile
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 from agno.utils.log import log_debug, log_error, log_info
+from agno.knowledge.knowledge import Knowledge
 from pypdf import PdfReader
 
 
 class PaperIngester:
     """Utility class for ingesting academic papers into the knowledge base."""
 
-    def __init__(self, knowledge_base, download_dir: Optional[str] = None):
+    def __init__(self, knowledge_base: Knowledge, download_dir: Optional[str] = None) -> None:
         """Initialize paper ingester.
 
         Args:
             knowledge_base: Agno Knowledge instance to add papers to
             download_dir: Directory to store downloaded PDFs (default: temp directory)
         """
-        self.knowledge_base = knowledge_base
-        self.download_dir = download_dir or tempfile.mkdtemp(prefix="academic_papers_")
+        self.knowledge_base: Knowledge = knowledge_base
+        self.download_dir: str = download_dir or tempfile.mkdtemp(prefix="academic_papers_")
         Path(self.download_dir).mkdir(parents=True, exist_ok=True)
 
     def download_pdf(self, url: str, filename: Optional[str] = None) -> Optional[str]:

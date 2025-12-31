@@ -1,7 +1,9 @@
 """Search agent configuration."""
 
 import os
+from typing import Any
 from agno.agent import Agent
+from agno.models.openrouter import OpenRouter
 from tools import (
     ArticleRetrievalTool,
     SemanticScholarSearchTool,
@@ -10,7 +12,7 @@ from tools import (
 from .instructions import SEARCH_AGENT_INSTRUCTIONS
 
 
-def create_search_agent(model):
+def create_search_agent(model: OpenRouter) -> Agent:
     """Create and configure the search agent.
 
     Args:
@@ -20,15 +22,15 @@ def create_search_agent(model):
         Configured Agent instance for search operations
     """
     # Initialize academic search tools
-    article_retrieval_tool = ArticleRetrievalTool(
+    article_retrieval_tool: ArticleRetrievalTool = ArticleRetrievalTool(
         max_results_per_source=10,
         cache_ttl_hours=24,
     )
-    semantic_scholar_tool = SemanticScholarSearchTool(
+    semantic_scholar_tool: SemanticScholarSearchTool = SemanticScholarSearchTool(
         api_key=os.getenv("SEMANTIC_SCHOLAR_API_KEY"),
         max_results=10,
     )
-    citation_graph_tool = CitationGraphTool(
+    citation_graph_tool: CitationGraphTool = CitationGraphTool(
         api_key=os.getenv("SEMANTIC_SCHOLAR_API_KEY"),
         max_depth=2,
         max_papers_per_level=10,

@@ -22,18 +22,19 @@ class ArticleRetrievalTool(Toolkit):
         self,
         max_results_per_source: Optional[int] = 10,
         cache_ttl_hours: int = 24,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         """Initialize article retrieval tool.
 
         Args:
             max_results_per_source: Maximum results per source (default 10)
             cache_ttl_hours: Cache time-to-live in hours (default 24)
+            **kwargs: Additional arguments passed to parent class
         """
-        self.max_results_per_source = max_results_per_source or 10
-        self.arxiv_base_url = "http://export.arxiv.org/api/query"
+        self.max_results_per_source: int = max_results_per_source or 10
+        self.arxiv_base_url: str = "http://export.arxiv.org/api/query"
         self.cache: Dict[str, Tuple[List[Dict[str, Any]], datetime]] = {}
-        self.cache_ttl = timedelta(hours=cache_ttl_hours)
+        self.cache_ttl: timedelta = timedelta(hours=cache_ttl_hours)
 
         tools = [
             self.search_arxiv,
@@ -139,9 +140,16 @@ class ArticleRetrievalTool(Toolkit):
         return []
 
     def _parse_arxiv_response(self, xml_text: str) -> List[Dict[str, Any]]:
-        """Parse arXiv API XML response."""
+        """Parse arXiv API XML response.
+
+        Args:
+            xml_text: Raw XML response from arXiv API
+
+        Returns:
+            List of parsed article dictionaries
+        """
         log_debug("🔍 [arXiv Parser] Starting XML parsing...")
-        articles = []
+        articles: List[Dict[str, Any]] = []
         try:
             root = ET.fromstring(xml_text)
             namespace = {'atom': 'http://www.w3.org/2005/Atom'}
