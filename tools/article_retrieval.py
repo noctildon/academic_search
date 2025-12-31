@@ -42,6 +42,7 @@ class ArticleRetrievalTool(Toolkit):
         tools = [
             self.search_arxiv,
             self.search_google_scholar,
+            self.search_openalex,
             self.search_all_sources,
             self.get_article_by_arxiv_id,
         ]
@@ -370,6 +371,175 @@ class ArticleRetrievalTool(Toolkit):
             log_warning("Google Scholar search failed. Recommend using SemanticScholar or arXiv tools instead.")
             return []
 
+    async def _search_openalex_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
+        """Search OpenAlex asynchronously with rate limiting.
+
+        OpenAlex is a free, comprehensive scholarly database with 250M+ works.
+        No API key required, but providing an email gets better rate limits.
+        """
+        log_debug(f"🔍 [OpenAlex] Starting search - Query: '{query}', Max results: {max_results}")
+
+        base_url = "https://api.openalex.org/works"
+        params = {
+            "search": query,
+            "per-page": max_results,
+            "mailto": "academic.search@example.com"  # Polite pool for better rate limits
+        }
+
+        max_retries = 3
+        retry_count = 0
+
+        while retry_count < max_retries:
+            try:
+                # Apply rate limiting
+                log_debug("⏱️  [OpenAlex] Checking rate limiter...")
+                await rate_limiter.wait_if_needed("openalex")
+                log_debug("✓ [OpenAlex] Rate limiter check passed")
+
+                log_debug(f"📤 [OpenAlex] Request URL: {base_url}")
+                log_debug(f"📤 [OpenAlex] Request params: {params}")
+
+                async with aiohttp.ClientSession() as session:
+                    log_debug("🌐 [OpenAlex] Sending HTTP GET request...")
+                    async with session.get(base_url, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                        log_debug(f"📥 [OpenAlex] Received response - Status: {response.status}")
+
+                        if response.status != 200:
+                            log_warning(f"❌ [OpenAlex] API returned status {response.status}")
+                            response_text = await response.text()
+                            log_debug(f"❌ [OpenAlex] Response body: {response_text[:500]}")
+                            return []
+
+                        data = await response.json()
+                        log_debug("✓ [OpenAlex] Response received - parsing results...")
+
+                        parsed_results = self._parse_openalex_response(data)
+                        log_debug(f"✓ [OpenAlex] Parsed {len(parsed_results)} articles")
+
+                        if parsed_results:
+                            log_debug(f"📚 [OpenAlex] First result: {parsed_results[0].get('title', 'No title')[:100]}")
+                        else:
+                            log_warning(f"⚠️  [OpenAlex] No results found for query: '{query}'")
+
+                        return parsed_results
+
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                retry_count += 1
+                if retry_count < max_retries:
+                    wait_time = 2 ** retry_count  # Exponential backoff
+                    log_warning(f"⚠️  [OpenAlex] Request failed (attempt {retry_count}/{max_retries}), retrying in {wait_time}s: {e}")
+                    await asyncio.sleep(wait_time)
+                else:
+                    log_error(f"❌ [OpenAlex] Error searching OpenAlex after {max_retries} attempts: {e}")
+                    return []
+            except Exception as e:
+                log_error(f"❌ [OpenAlex] Unexpected error: {type(e).__name__}: {e}")
+                import traceback
+                log_error(f"❌ [OpenAlex] Traceback: {traceback.format_exc()}")
+                return []
+
+        log_warning("⚠️  [OpenAlex] Exhausted all retry attempts")
+        return []
+
+    def _parse_openalex_response(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Parse OpenAlex API JSON response.
+
+        Args:
+            data: JSON response from OpenAlex API
+
+        Returns:
+            List of parsed article dictionaries
+        """
+        log_debug("🔍 [OpenAlex Parser] Starting JSON parsing...")
+        articles: List[Dict[str, Any]] = []
+
+        try:
+            results = data.get("results", [])
+            log_debug(f"📊 [OpenAlex Parser] Found {len(results)} works in response")
+
+            for idx, work in enumerate(results):
+                log_debug(f"📄 [OpenAlex Parser] Processing work {idx + 1}/{len(results)}")
+
+                # Extract title
+                title = work.get("title", "Untitled").strip()
+
+                # Extract authors
+                authors = []
+                for authorship in work.get("authorships", []):
+                    author = authorship.get("author", {})
+                    name = author.get("display_name", "")
+                    if name:
+                        authors.append(name)
+
+                # Extract abstract (inverted index format - reconstruct if available)
+                abstract = ""
+                abstract_inverted = work.get("abstract_inverted_index")
+                if abstract_inverted:
+                    # Reconstruct abstract from inverted index
+                    words_dict = {}
+                    for word, positions in abstract_inverted.items():
+                        for pos in positions:
+                            words_dict[pos] = word
+                    if words_dict:
+                        abstract = " ".join([words_dict[i] for i in sorted(words_dict.keys())])
+
+                # Extract year
+                year = work.get("publication_year")
+
+                # Extract DOI
+                doi = work.get("doi")
+                if doi and doi.startswith("https://doi.org/"):
+                    doi = doi.replace("https://doi.org/", "")
+
+                # Extract URLs
+                url = doi if doi else work.get("id")  # OpenAlex ID as fallback
+                if doi:
+                    url = f"https://doi.org/{doi}"
+
+                # Extract PDF URL if available (open access)
+                pdf_url = None
+                open_access = work.get("open_access", {})
+                if open_access.get("is_oa", False):
+                    pdf_url = open_access.get("oa_url")
+
+                # Extract journal/venue
+                journal = None
+                primary_location = work.get("primary_location", {})
+                if primary_location:
+                    source = primary_location.get("source", {})
+                    journal = source.get("display_name")
+
+                article = {
+                    "title": title,
+                    "authors": authors,
+                    "abstract": abstract,
+                    "year": year,
+                    "source": "openalex",
+                    "doi": doi,
+                    "url": url,
+                    "pdf_url": pdf_url,
+                    "journal": journal,
+                    "citations": work.get("cited_by_count", 0),
+                    "is_open_access": open_access.get("is_oa", False),
+                    "openalex_id": work.get("id"),
+                    "retrieved_at": datetime.now().isoformat(),
+                }
+
+                articles.append(article)
+                log_debug(f"✓ [OpenAlex Parser] Successfully parsed: {title[:80]}...")
+
+        except Exception as e:
+            log_error(f"❌ [OpenAlex Parser] Error parsing OpenAlex response: {type(e).__name__}: {e}")
+            import traceback
+            log_error(f"❌ [OpenAlex Parser] Traceback: {traceback.format_exc()}")
+
+        log_debug(f"✓ [OpenAlex Parser] Completed - Parsed {len(articles)} articles total")
+
+        # Mark papers that are already downloaded
+        articles = self._mark_downloaded_papers(articles)
+
+        return articles
+
     def search_arxiv(
         self,
         query: str,
@@ -514,6 +684,90 @@ class ArticleRetrievalTool(Toolkit):
                 }
             )
 
+    def search_openalex(
+        self,
+        query: str,
+        max_results: Optional[int] = None,
+    ) -> str:
+        """Search OpenAlex for articles.
+
+        OpenAlex is a free, open, and comprehensive scholarly database with 250M+ works.
+        No API key required. Excellent for academic research across all disciplines.
+
+        Args:
+            query: Search query
+            max_results: Maximum number of results to return
+
+        Returns:
+            JSON string containing search results
+        """
+        try:
+            log_debug(f"🔍 [search_openalex] Called with query: '{query}'")
+            max_results = max_results or self.max_results_per_source
+            log_debug(f"📊 [search_openalex] Max results set to: {max_results}")
+
+            # Check cache first
+            cache_key = f"openalex:{query}:{max_results}"
+            log_debug(f"🔑 [search_openalex] Cache key: {cache_key}")
+            cached = self._get_cached(cache_key)
+            if cached:
+                log_debug(f"✓ [search_openalex] Cache hit! Returning {len(cached)} cached results")
+                return json.dumps(
+                    {
+                        "query": query,
+                        "source": "openalex",
+                        "total_results": len(cached),
+                        "results": cached,
+                        "cached": True,
+                    },
+                    indent=2,
+                )
+
+            log_debug("⏳ [search_openalex] Cache miss - Running async search...")
+            # Run async function
+            articles = run_async(self._search_openalex_async(query, max_results))
+            log_debug(f"✓ [search_openalex] Async search completed - Got {len(articles)} articles")
+
+            # Log how many are already downloaded
+            downloaded_count = sum(1 for a in articles if a.get("downloaded", False))
+            if downloaded_count > 0:
+                log_debug(f"📥 [search_openalex] {downloaded_count}/{len(articles)} papers already downloaded locally")
+
+            # Cache results
+            self._set_cache(cache_key, articles)
+            log_debug("✓ [search_openalex] Results cached")
+
+            # Generate formatted citations for agent to use
+            log_debug("📝 [search_openalex] Generating formatted citations...")
+            formatted_citations = format_citations_list(articles, style="apa") if articles else ""
+            if formatted_citations:
+                log_debug(f"✓ [search_openalex] Generated citations - Length: {len(formatted_citations)} chars")
+            else:
+                log_warning("⚠️  [search_openalex] No formatted citations generated")
+
+            result = {
+                "query": query,
+                "source": "openalex",
+                "total_results": len(articles),
+                "results": articles,
+                "formatted_citations": formatted_citations,
+            }
+
+            log_debug(f"✓ [search_openalex] Returning JSON response with {len(articles)} results")
+            return json.dumps(result, indent=2)
+
+        except Exception as e:
+            log_error(f"❌ [search_openalex] Error: {type(e).__name__}: {str(e)}")
+            import traceback
+            log_error(f"❌ [search_openalex] Traceback: {traceback.format_exc()}")
+            return json.dumps(
+                {
+                    "error": f"Failed to search OpenAlex: {str(e)}",
+                    "query": query,
+                    "results": [],
+                }
+            )
+
     def search_all_sources(
         self,
         query: str,
@@ -542,7 +796,7 @@ class ArticleRetrievalTool(Toolkit):
                 return json.dumps(
                     {
                         "query": query,
-                        "sources": ["arxiv", "google_scholar"],
+                        "sources": ["arxiv", "google_scholar", "openalex"],
                         "total_results": len(cached),
                         "results": cached,
                         "cached": True,
@@ -550,18 +804,20 @@ class ArticleRetrievalTool(Toolkit):
                     indent=2,
                 )
 
-            log_debug("⏳ [search_all_sources] Cache miss - Searching both sources concurrently...")
+            log_debug("⏳ [search_all_sources] Cache miss - Searching all sources concurrently...")
 
-            # Search both sources concurrently
+            # Search all sources concurrently
             async def search_all():
                 log_debug("🚀 [search_all_sources] Creating concurrent tasks...")
                 arxiv_task = self._search_arxiv_async(query, max_per_source)
                 scholar_task = self._search_google_scholar_async(query, max_per_source)
+                openalex_task = self._search_openalex_async(query, max_per_source)
 
-                log_debug("⏳ [search_all_sources] Waiting for both tasks to complete...")
-                arxiv_results, scholar_results = await asyncio.gather(
+                log_debug("⏳ [search_all_sources] Waiting for all tasks to complete...")
+                arxiv_results, scholar_results, openalex_results = await asyncio.gather(
                     arxiv_task,
                     scholar_task,
+                    openalex_task,
                     return_exceptions=True
                 )
 
@@ -580,9 +836,16 @@ class ArticleRetrievalTool(Toolkit):
                     scholar_articles = scholar_results
                     log_debug(f"✓ [search_all_sources] Google Scholar returned {len(scholar_articles)} articles")
 
+                if isinstance(openalex_results, Exception):
+                    log_error(f"❌ [search_all_sources] OpenAlex task failed: {openalex_results}")
+                    openalex_articles = []
+                else:
+                    openalex_articles = openalex_results
+                    log_debug(f"✓ [search_all_sources] OpenAlex returned {len(openalex_articles)} articles")
+
                 # Combine and deduplicate by title
                 log_debug("🔄 [search_all_sources] Combining and deduplicating results...")
-                all_articles = arxiv_articles + scholar_articles
+                all_articles = arxiv_articles + scholar_articles + openalex_articles
                 log_debug(f"📊 [search_all_sources] Combined total: {len(all_articles)} articles")
 
                 seen_titles = set()
@@ -620,7 +883,7 @@ class ArticleRetrievalTool(Toolkit):
 
             result = {
                 "query": query,
-                "sources": ["arxiv", "google_scholar"],
+                "sources": ["arxiv", "google_scholar", "openalex"],
                 "total_results": len(articles),
                 "results": articles,
                 "formatted_citations": formatted_citations,
