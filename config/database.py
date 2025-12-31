@@ -23,13 +23,24 @@ def get_memories_db():
     return memories_db
 
 
-def get_embedder():
-    """Get the OpenAI embedder for vector DB."""
-    return OpenAIEmbedder(
-        id="text-embedding-3-small",
-        api_key=os.getenv("GITHUB_TOKEN"),
-        base_url="https://models.github.ai/inference",
-    )
+def get_embedder(choice='openrouter'):
+    """Get the embedder model for vector DB."""
+    if choice == 'openrouter':
+        return OpenAIEmbedder(
+            id="openai/text-embedding-3-small",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+            base_url="https://openrouter.ai/api/v1",
+        )
+
+    elif choice == 'github':
+        return OpenAIEmbedder(
+            id="text-embedding-3-small",
+            api_key=os.getenv("GITHUB_TOKEN"),
+            base_url="https://models.github.ai/inference",
+        )
+
+    else:
+        raise ValueError(f"Unknown embedder choice: {choice}")
 
 
 def get_knowledge_base():

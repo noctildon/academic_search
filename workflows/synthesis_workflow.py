@@ -103,25 +103,37 @@ def create_synthesis_step(synthesis_agent, knowledge_base):
                 top_papers = papers[:5]  # Top 5 papers
                 log_info(f"📥 [synthesis_step] Ingesting {len(top_papers)} papers into knowledge base...")
 
-                for paper in top_papers:
+                # Run ingestion concurrently for better performance
+                import asyncio
+                async def ingest_paper(paper):
+                    """Helper function to ingest a single paper."""
                     try:
                         pdf_url = paper.get("pdf_url")
                         url = paper.get("url")
 
                         if pdf_url or url:
-                            paper_ingester.add_paper_from_url(
-                                url=pdf_url or url,
-                                metadata={
-                                    "title": paper.get("title"),
-                                    "authors": paper.get("authors", []),
-                                    "year": paper.get("year"),
-                                    "abstract": paper.get("abstract"),
-                                    "source": paper.get("source"),
-                                },
-                                extract_full_text=bool(pdf_url),  # Only extract if PDF URL
+                            # Run blocking I/O in thread pool to avoid blocking event loop
+                            loop = asyncio.get_event_loop()
+                            await loop.run_in_executor(
+                                None,  # Use default ThreadPoolExecutor
+                                lambda: paper_ingester.add_paper_from_url(
+                                    url=pdf_url or url,
+                                    metadata={
+                                        "title": paper.get("title"),
+                                        "authors": paper.get("authors", []),
+                                        "year": paper.get("year"),
+                                        "abstract": paper.get("abstract"),
+                                        "source": paper.get("source"),
+                                    },
+                                    extract_full_text=bool(pdf_url),
+                                )
                             )
+                            log_info(f"✓ [synthesis_step] Ingested: {paper.get('title', 'Unknown')[:50]}...")
                     except Exception as e:
-                        log_warning(f"⚠️  [synthesis_step] Failed to ingest paper: {e}")
+                        log_warning(f"⚠️  [synthesis_step] Failed to ingest paper '{paper.get('title', 'Unknown')[:50]}': {e}")
+
+                # Ingest all papers concurrently
+                await asyncio.gather(*[ingest_paper(paper) for paper in top_papers], return_exceptions=True)
 
                 # Generate formatted citations
                 log_info("📝 [synthesis_step] Generating formatted citations...")
