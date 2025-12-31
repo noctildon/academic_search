@@ -36,8 +36,6 @@ class PaperIngester:
             Path to downloaded file, or None if download failed
         """
         try:
-            log_debug(f"Downloading PDF from: {url}")
-
             if filename is None:
                 # Extract filename from URL
                 filename = url.split("/")[-1]
@@ -45,6 +43,13 @@ class PaperIngester:
                     filename = f"{filename}.pdf"
 
             filepath = os.path.join(self.download_dir, filename)
+
+            # Check if file already exists
+            if os.path.exists(filepath):
+                log_info(f"✓ PDF already exists locally: {filepath}")
+                return filepath
+
+            log_debug(f"Downloading PDF from: {url}")
 
             response = requests.get(url, stream=True, timeout=30)
             response.raise_for_status()
@@ -125,10 +130,25 @@ class PaperIngester:
             True if successful, False otherwise
         """
         try:
+            # Check if paper already exists in knowledge base (skip duplicates)
+            title = metadata.get("title") if metadata else None
+            if title:
+                # Search knowledge base for this title
+                try:
+                    search_results = self.knowledge_base.search(query=title, limit=1)
+                    if search_results and len(search_results) > 0:
+                        # Check if the title matches closely (case-insensitive)
+                        existing_title = search_results[0].name if hasattr(search_results[0], 'name') else ""
+                        if existing_title.lower().strip() == title.lower().strip():
+                            log_info(f"✓ Paper already in knowledge base: {title[:60]}...")
+                            return True
+                except Exception as e:
+                    log_debug(f"Could not search knowledge base: {e}")
+
             log_info(f"Adding paper from URL: {url}")
 
             if extract_full_text and url.endswith(".pdf"):
-                # Download and extract PDF
+                # Download and extract PDF (will use existing file if already downloaded)
                 pdf_path = self.download_pdf(url)
                 if pdf_path:
                     extracted = self.extract_text_from_pdf(pdf_path)

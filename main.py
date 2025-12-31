@@ -37,7 +37,7 @@ memories_db: AsyncSqliteDb = get_memories_db()
 knowledge_base: Knowledge = get_knowledge_base()
 
 # Create agents
-search_agent: Agent = create_search_agent(search_model)
+search_agent: Agent = create_search_agent(search_model, knowledge_base)
 synthesis_agent: Agent = create_synthesis_agent(synthesis_model, memories_db, knowledge_base)
 
 # Create workflow

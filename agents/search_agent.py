@@ -4,6 +4,7 @@ import os
 from typing import Any
 from agno.agent import Agent
 from agno.models.openrouter import OpenRouter
+from agno.knowledge.knowledge import Knowledge
 from tools import (
     ArticleRetrievalTool,
     SemanticScholarSearchTool,
@@ -12,11 +13,12 @@ from tools import (
 from .instructions import SEARCH_AGENT_INSTRUCTIONS
 
 
-def create_search_agent(model: OpenRouter) -> Agent:
+def create_search_agent(model: OpenRouter, knowledge_base: Knowledge) -> Agent:
     """Create and configure the search agent.
 
     Args:
         model: The LLM model to use for the search agent
+        knowledge_base: Knowledge base for checking existing articles
 
     Returns:
         Configured Agent instance for search operations
@@ -39,11 +41,13 @@ def create_search_agent(model: OpenRouter) -> Agent:
     return Agent(
         name="SearchAgent",
         model=model,
+        knowledge=knowledge_base,
         instructions=SEARCH_AGENT_INSTRUCTIONS,
         tools=[
             article_retrieval_tool,  # Unified arXiv + Google Scholar search
             semantic_scholar_tool,    # Advanced Semantic Scholar features
             citation_graph_tool,      # Citation traversal
         ],
+        search_knowledge=True,  # Enable knowledge base search to check existing articles first
         markdown=False,  # Return raw JSON, not markdown
     )

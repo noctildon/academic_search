@@ -22,6 +22,7 @@ class ArticleRetrievalTool(Toolkit):
         self,
         max_results_per_source: Optional[int] = 10,
         cache_ttl_hours: int = 24,
+        download_dir: Optional[str] = "data/papers",
         **kwargs: Any,
     ) -> None:
         """Initialize article retrieval tool.
@@ -29,12 +30,14 @@ class ArticleRetrievalTool(Toolkit):
         Args:
             max_results_per_source: Maximum results per source (default 10)
             cache_ttl_hours: Cache time-to-live in hours (default 24)
+            download_dir: Directory where papers are downloaded (default: data/papers)
             **kwargs: Additional arguments passed to parent class
         """
         self.max_results_per_source: int = max_results_per_source or 10
         self.arxiv_base_url: str = "http://export.arxiv.org/api/query"
         self.cache: Dict[str, Tuple[List[Dict[str, Any]], datetime]] = {}
         self.cache_ttl: timedelta = timedelta(hours=cache_ttl_hours)
+        self.download_dir: str = download_dir or "data/papers"
 
         tools = [
             self.search_arxiv,
@@ -72,6 +75,62 @@ class ArticleRetrievalTool(Toolkit):
         """
         self.cache[cache_key] = (results, datetime.now())
         log_debug(f"Cached results for: {cache_key}")
+
+    def _check_paper_exists_locally(self, arxiv_id: Optional[str], pdf_url: Optional[str]) -> Optional[str]:
+        """Check if a paper already exists in the download directory.
+
+        Args:
+            arxiv_id: arXiv ID of the paper
+            pdf_url: PDF URL of the paper
+
+        Returns:
+            Path to local file if it exists, None otherwise
+        """
+        import os
+
+        if not arxiv_id:
+            return None
+
+        # Check for common filename patterns
+        possible_filenames = [
+            f"{arxiv_id}.pdf",
+            f"{arxiv_id}v1.pdf",
+            f"{arxiv_id}v2.pdf",
+            f"{arxiv_id}v3.pdf",
+        ]
+
+        for filename in possible_filenames:
+            filepath = os.path.join(self.download_dir, filename)
+            if os.path.exists(filepath):
+                log_debug(f"✓ Found existing paper: {filepath}")
+                return filepath
+
+        return None
+
+    def _mark_downloaded_papers(self, articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Mark papers that are already downloaded locally.
+
+        Args:
+            articles: List of article dictionaries
+
+        Returns:
+            List of articles with 'downloaded' and 'local_path' fields added
+        """
+        for article in articles:
+            arxiv_id = article.get("arxiv_id")
+            pdf_url = article.get("pdf_url")
+
+            local_path = self._check_paper_exists_locally(arxiv_id, pdf_url)
+
+            if local_path:
+                article["downloaded"] = True
+                article["local_path"] = local_path
+                log_debug(f"✓ Paper already downloaded: {article.get('title', 'Unknown')[:50]}")
+            else:
+                article["downloaded"] = False
+                article["local_path"] = None
+
+        return articles
 
     async def _search_arxiv_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search arXiv asynchronously with rate limiting and retry logic."""
@@ -214,6 +273,10 @@ class ArticleRetrievalTool(Toolkit):
             log_error(f"❌ [arXiv Parser] Traceback: {traceback.format_exc()}")
 
         log_debug(f"✓ [arXiv Parser] Completed - Parsed {len(articles)} articles total")
+
+        # Mark papers that are already downloaded
+        articles = self._mark_downloaded_papers(articles)
+
         return articles
 
     async def _search_google_scholar_async(self, query: str, max_results: int) -> List[Dict[str, Any]]:
@@ -297,6 +360,9 @@ class ArticleRetrievalTool(Toolkit):
 
                 articles.append(article)
 
+            # Mark papers that are already downloaded
+            articles = self._mark_downloaded_papers(articles)
+
             return articles
 
         except Exception as e:
@@ -344,6 +410,11 @@ class ArticleRetrievalTool(Toolkit):
             # Run async function
             articles = run_async(self._search_arxiv_async(query, max_results))
             log_debug(f"✓ [search_arxiv] Async search completed - Got {len(articles)} articles")
+
+            # Log how many are already downloaded
+            downloaded_count = sum(1 for a in articles if a.get("downloaded", False))
+            if downloaded_count > 0:
+                log_debug(f"📥 [search_arxiv] {downloaded_count}/{len(articles)} papers already downloaded locally")
 
             # Cache results
             self._set_cache(cache_key, articles)
@@ -529,6 +600,11 @@ class ArticleRetrievalTool(Toolkit):
             # Run async function
             articles = run_async(search_all())
             log_debug(f"✓ [search_all_sources] Search completed with {len(articles)} total articles")
+
+            # Log how many are already downloaded
+            downloaded_count = sum(1 for a in articles if a.get("downloaded", False))
+            if downloaded_count > 0:
+                log_debug(f"📥 [search_all_sources] {downloaded_count}/{len(articles)} papers already downloaded locally")
 
             # Cache results
             self._set_cache(cache_key, articles)

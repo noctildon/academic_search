@@ -105,7 +105,17 @@ def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> 
 
                 # Ingest top papers into knowledge base for future queries
                 top_papers = papers[:5]  # Top 5 papers
-                log_info(f"📥 [synthesis_step] Ingesting {len(top_papers)} papers into knowledge base...")
+
+                # Check which papers are already downloaded
+                already_downloaded = [p for p in top_papers if p.get("downloaded", False)]
+                need_download = [p for p in top_papers if not p.get("downloaded", False)]
+
+                if already_downloaded:
+                    log_info(f"📦 [synthesis_step] {len(already_downloaded)} papers already downloaded locally")
+                if need_download:
+                    log_info(f"📥 [synthesis_step] Ingesting {len(need_download)} new papers into knowledge base...")
+                else:
+                    log_info("✓ [synthesis_step] All top papers already available locally")
 
                 # Run ingestion concurrently for better performance
                 import asyncio
@@ -114,11 +124,12 @@ def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> 
                     try:
                         pdf_url = paper.get("pdf_url")
                         url = paper.get("url")
+                        already_downloaded = paper.get("downloaded", False)
 
                         if pdf_url or url:
                             # Run blocking I/O in thread pool to avoid blocking event loop
                             loop = asyncio.get_event_loop()
-                            await loop.run_in_executor(
+                            result = await loop.run_in_executor(
                                 None,  # Use default ThreadPoolExecutor
                                 lambda: paper_ingester.add_paper_from_url(
                                     url=pdf_url or url,
@@ -132,7 +143,9 @@ def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> 
                                     extract_full_text=bool(pdf_url),
                                 )
                             )
-                            log_info(f"✓ [synthesis_step] Ingested: {paper.get('title', 'Unknown')[:50]}...")
+                            status = "✓" if result else "⚠️"
+                            action = "Used existing" if already_downloaded else "Ingested"
+                            log_info(f"{status} [synthesis_step] {action}: {paper.get('title', 'Unknown')[:50]}...")
                     except Exception as e:
                         log_warning(f"⚠️  [synthesis_step] Failed to ingest paper '{paper.get('title', 'Unknown')[:50]}': {e}")
 
