@@ -13,6 +13,81 @@ from tools import format_citations_list, PaperIngester
 from utils import deduplicate_papers
 
 
+def smart_json_repair(truncated_json: str) -> str:
+    """Attempt to repair truncated JSON by analyzing structure.
+
+    Tracks the order of opening brackets/braces and closes them in reverse order.
+    Also checks if we're in a string to determine what closing characters are needed.
+
+    Args:
+        truncated_json: The potentially truncated JSON string
+
+    Returns:
+        Repaired JSON string
+    """
+    # Track the order of opening structures (True for '{', False for '[')
+    open_structures = []
+    in_string = False
+    escape_next = False
+    
+    # Scan through the JSON to track opening order
+    for char in truncated_json:
+        if escape_next:
+            escape_next = False
+            continue
+        
+        if char == '\\':
+            escape_next = True
+            continue
+        
+        if char == '"' and not escape_next:
+            in_string = not in_string
+            continue
+        
+        # Only track structure outside of strings
+        if not in_string:
+            if char == '{':
+                open_structures.append(True)  # True = brace
+            elif char == '[':
+                open_structures.append(False)  # False = bracket
+            elif char == '}':
+                if open_structures and open_structures[-1] is True:
+                    open_structures.pop()
+            elif char == ']':
+                if open_structures and open_structures[-1] is False:
+                    open_structures.pop()
+    
+    # Check if we're still in a string (odd number of unescaped quotes)
+    in_string = truncated_json.count('"') % 2 == 1
+    
+    # Build repair string: close in reverse order of opening
+    repair = ""
+    if in_string:
+        repair += '"'
+    
+    # Close structures in reverse order (LIFO - Last In First Out)
+    for is_brace in reversed(open_structures):
+        repair += '}' if is_brace else ']'
+    
+    return truncated_json.rstrip() + repair
+
+
+def repair_json_with_library(truncated_json: str) -> str:
+    """Attempt to repair JSON using json-repair library if available.
+
+    Args:
+        truncated_json: The potentially truncated JSON string
+
+    Returns:
+        Repaired JSON string, or original if library unavailable
+    """
+    try:
+        from json_repair import repair_json
+        return repair_json(truncated_json)
+    except ImportError:
+        return None
+
+
 def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> Callable[[StepInput], Awaitable[StepOutput]]:
     """Create the synthesis step function.
 
@@ -63,15 +138,30 @@ def create_synthesis_step(synthesis_agent: Agent, knowledge_base: Knowledge) -> 
 
         if not is_valid_json:
             log_warning("⚠️  [synthesis_step] Attempting to repair truncated JSON...")
-            # Try to close any open structures
-            search_results_repaired = search_results.rstrip() + '"}}]}'  # Common ending for search results
-            try:
-                json.loads(search_results_repaired)
-                search_results = search_results_repaired
-                log_info("✓ [synthesis_step] Successfully repaired JSON")
-            except Exception as e:
-                log_error("❌ [synthesis_step] Could not repair JSON - proceeding with truncated data")
-                log_error(f"❌ [synthesis_step] Repair error: {e}")
+
+            # Strategy 1: Try json-repair library if available
+            repaired = repair_json_with_library(search_results)
+            if repaired:
+                try:
+                    json.loads(repaired)
+                    search_results = repaired
+                    log_info("✓ [synthesis_step] Successfully repaired JSON using json-repair library")
+                except Exception:
+                    repaired = None
+
+            # Strategy 2: Fall back to smart repair based on structure analysis
+            if not repaired:
+                search_results_repaired = smart_json_repair(search_results)
+                try:
+                    json.loads(search_results_repaired)
+                    search_results = search_results_repaired
+                    open_braces = search_results.count('{') - search_results.count('}')
+                    open_brackets = search_results.count('[') - search_results.count(']')
+                    in_string = search_results.count('"') % 2 == 1
+                    log_info(f"✓ [synthesis_step] Successfully repaired JSON (braces: {open_braces}, brackets: {open_brackets}, in_string: {in_string})")
+                except Exception as e:
+                    log_error("❌ [synthesis_step] Could not repair JSON - proceeding with truncated data")
+                    log_error(f"❌ [synthesis_step] Repair error: {e}")
 
         log_info(f"📋 [synthesis_step] Original query: {original_query}")
         log_info(f"📊 [synthesis_step] Search results length: {len(search_results)} characters")
